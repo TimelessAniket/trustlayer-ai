@@ -20,3 +20,10 @@ class ValidationAppError(AppError):
 
     def __init__(self, detail: str) -> None:
         super().__init__(detail, status_code=422, code="validation_error")
+
+
+class ConflictError(AppError):
+    """Raised when a request conflicts with existing persisted state."""
+
+    def __init__(self, detail: str = "Resource conflict.") -> None:
+        super().__init__(detail, status_code=409, code="conflict")

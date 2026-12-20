@@ -547,9 +547,9 @@ def test_openapi_schema_exposes_expected_phase_2b_routes(client: TestClient) -> 
     }
     assert expected.issubset(set(paths.keys()))
 
-    # Traces and evaluations must remain strictly read-only
+    # Trace ingestion is POST /api/v1/traces; trace retrieval and evaluations remain read-only
+    assert set(paths["/api/v1/traces"].keys()) == {"get", "post"}
     for path in (
-        "/api/v1/traces",
         "/api/v1/traces/{trace_id}",
         "/api/v1/traces/{trace_id}/spans",
         "/api/v1/traces/{trace_id}/llm-calls",

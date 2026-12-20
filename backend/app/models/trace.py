@@ -5,7 +5,17 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -43,6 +53,13 @@ class Trace(Base):
             name="end_time_gte_start_time",
         ),
         Index("ix_traces_agent_id_start_time", "agent_id", "start_time"),
+        Index(
+            "uq_traces_agent_id_external_trace_id",
+            "agent_id",
+            "external_trace_id",
+            unique=True,
+            postgresql_where=text("external_trace_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

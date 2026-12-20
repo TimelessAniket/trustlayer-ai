@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
@@ -20,9 +20,35 @@ from app.schemas.trace import (
     TraceSpansResponse,
     TraceSummaryResponse,
 )
+from app.schemas.trace_ingestion import TraceIngestRequest, TraceIngestResponse
 from app.services import trace_service
 
 router = APIRouter(prefix="/traces", tags=["traces"])
+
+
+@router.post(
+    "",
+    response_model=TraceIngestResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Ingest a complete agent execution trace",
+    responses={
+        404: {"model": ErrorResponse, "description": "Project or agent not found"},
+        409: {
+            "model": ErrorResponse,
+            "description": "Duplicate external_trace_id for the agent",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "Invalid payload or project-agent mismatch",
+        },
+    },
+)
+def ingest_trace(
+    payload: TraceIngestRequest,
+    db: Annotated[Session, Depends(get_db)],
+) -> TraceIngestResponse:
+    """Atomically ingest a framework-neutral execution trace with spans, LLM calls, and tools."""
+    return trace_service.ingest_trace(db, payload)
 
 
 @router.get(

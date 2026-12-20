@@ -3,12 +3,14 @@ from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
-from app.core.exceptions import NotFoundError, ValidationAppError
+from app.core.exceptions import ConflictError, NotFoundError, ValidationAppError
 from app.models.agent import Agent
 from app.models.evaluation import EvaluationRun
 from app.models.llm_call import LLMCall
+from app.models.project import Project
 from app.models.span import Span
 from app.models.tool_call import ToolCall
 from app.models.trace import Trace
@@ -18,6 +20,152 @@ from app.schemas.trace import (
     TraceSpansResponse,
     TraceSummaryResponse,
 )
+from app.schemas.trace_ingestion import (
+    TraceIngestRequest,
+    TraceIngestResponse,
+    order_spans_topologically,
+)
+
+
+def ingest_trace(db: Session, payload: TraceIngestRequest) -> TraceIngestResponse:
+    """Validate ownership and atomically persist a complete trace submission.
+
+    All trace, span, LLM call, and tool call records are inserted in a single
+    database transaction. Any failure rolls back the entire submission.
+    """
+    project_exists = db.scalar(select(Project.id).where(Project.id == payload.project_id))
+    if project_exists is None:
+        raise NotFoundError(f"Project '{payload.project_id}' not found.")
+
+    agent_row = db.execute(
+        select(Agent.id, Agent.project_id).where(Agent.id == payload.agent_id)
+    ).one_or_none()
+    if agent_row is None:
+        raise NotFoundError(f"Agent '{payload.agent_id}' not found.")
+
+    _, agent_project_id = agent_row
+    if agent_project_id != payload.project_id:
+        raise ValidationAppError(
+            f"Agent '{payload.agent_id}' does not belong to project '{payload.project_id}'."
+        )
+
+    if payload.external_trace_id is not None:
+        duplicate_id = db.scalar(
+            select(Trace.id).where(
+                Trace.agent_id == payload.agent_id,
+                Trace.external_trace_id == payload.external_trace_id,
+            )
+        )
+        if duplicate_id is not None:
+            raise ConflictError(
+                f"Trace with external_trace_id '{payload.external_trace_id}' "
+                f"already exists for agent '{payload.agent_id}'."
+            )
+
+    ordered_spans = order_spans_topologically(payload.spans)
+    trace_uuid = uuid.uuid4()
+    span_id_map: dict[str, uuid.UUID] = {span.span_id: uuid.uuid4() for span in ordered_spans}
+
+    trace = Trace(
+        id=trace_uuid,
+        agent_id=payload.agent_id,
+        external_trace_id=payload.external_trace_id,
+        status=payload.status.value,
+        input_data=payload.input_data,
+        output_data=payload.output_data,
+        error_message=payload.error_message,
+        start_time=payload.start_time,
+        end_time=payload.end_time,
+        total_latency_ms=payload.total_latency_ms,
+    )
+
+    span_models = [
+        Span(
+            id=span_id_map[s.span_id],
+            trace_id=trace_uuid,
+            parent_span_id=(
+                span_id_map[s.parent_span_id] if s.parent_span_id is not None else None
+            ),
+            name=s.name,
+            span_type=s.span_type.value,
+            status=s.status.value,
+            input_data=s.input_data,
+            output_data=s.output_data,
+            metadata_=s.metadata,
+            start_time=s.start_time,
+            end_time=s.end_time,
+            latency_ms=s.latency_ms,
+        )
+        for s in ordered_spans
+    ]
+
+    llm_models = [
+        LLMCall(
+            span_id=span_id_map[lc.span_id],
+            provider=lc.provider,
+            model_name=lc.model_name,
+            input_tokens=lc.input_tokens,
+            output_tokens=lc.output_tokens,
+            total_tokens=lc.total_tokens if lc.total_tokens is not None else 0,
+            estimated_cost=lc.estimated_cost,
+            latency_ms=lc.latency_ms,
+            request_metadata=lc.request_metadata,
+            response_metadata=lc.response_metadata,
+        )
+        for lc in payload.llm_calls
+    ]
+
+    tool_models = [
+        ToolCall(
+            span_id=span_id_map[tc.span_id],
+            tool_name=tc.tool_name,
+            arguments=tc.arguments,
+            result=tc.result,
+            status=tc.status.value,
+            error_message=tc.error_message,
+            latency_ms=tc.latency_ms,
+        )
+        for tc in payload.tool_calls
+    ]
+
+    try:
+        db.add(trace)
+        db.flush()
+        if span_models:
+            db.add_all(span_models)
+            db.flush()
+        if llm_models:
+            db.add_all(llm_models)
+        if tool_models:
+            db.add_all(tool_models)
+        db.commit()
+        db.refresh(trace)
+    except IntegrityError as exc:
+        db.rollback()
+        if payload.external_trace_id is not None and "uq_traces_agent_id_external_trace_id" in str(
+            exc.orig
+        ):
+            raise ConflictError(
+                f"Trace with external_trace_id '{payload.external_trace_id}' "
+                f"already exists for agent '{payload.agent_id}'."
+            ) from None
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+    return TraceIngestResponse(
+        id=trace.id,
+        project_id=payload.project_id,
+        agent_id=trace.agent_id,
+        external_trace_id=trace.external_trace_id,
+        status=trace.status,
+        span_count=len(span_models),
+        llm_call_count=len(llm_models),
+        tool_call_count=len(tool_models),
+        span_id_map=span_id_map,
+        created_at=trace.created_at,
+    )
 
 
 def _ensure_trace_exists(db: Session, trace_id: uuid.UUID) -> None:
