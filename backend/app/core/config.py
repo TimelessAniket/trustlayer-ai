@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     api_v1_prefix: str = "/api/v1"
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    max_request_body_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
 
     # Database (no hardcoded credentials — set DATABASE_URL in environment or .env)
     database_url: str = Field(default="", repr=False)
@@ -31,8 +32,13 @@ class Settings(BaseSettings):
     # Redis & Celery
     redis_url: str = "redis://localhost:6379/0"
 
-    # LLM provider configuration (placeholders for later phases)
-    llm_api_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    # LLM provider & optional judge configuration (external judging disabled by default)
+    llm_judge_enabled: bool = False
+    llm_provider: str = ""
+    llm_base_url: str = ""
+    llm_timeout_seconds: float = 15.0
+    llm_allow_localhost_http: bool = False
+    llm_api_key: SecretStr = Field(default_factory=lambda: SecretStr(""), repr=False)
     llm_model: str = ""
 
 
