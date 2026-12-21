@@ -13,7 +13,7 @@ from trustlayer.errors import (
     TrustLayerValidationError,
 )
 from trustlayer.models import IngestionReceipt
-from trustlayer.transport import TRACES_INGEST_PATH, _handle_response
+from trustlayer.transport import TRACES_INGEST_PATH, _build_headers, _handle_response
 
 
 class AsyncHTTPTransport:
@@ -45,7 +45,11 @@ class AsyncHTTPTransport:
             raise TrustLayerStateError("Async HTTP transport is closed.")
 
         try:
-            response = await self._client.post(TRACES_INGEST_PATH, json=payload)
+            response = await self._client.post(
+                TRACES_INGEST_PATH,
+                json=payload,
+                headers=_build_headers(self.config),
+            )
         except httpx.TimeoutException as exc:
             raise TrustLayerTransportError(
                 "Request to TrustLayer API timed out."

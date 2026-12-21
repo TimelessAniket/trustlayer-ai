@@ -18,7 +18,14 @@ from trustlayer.errors import (
 from trustlayer.models import IngestionReceipt, TraceStatus
 
 TRACES_INGEST_PATH = "/api/v1/traces"
+API_KEY_HEADER = "X-API-Key"
 MAX_ERROR_DETAIL_LENGTH = 500
+
+
+def _build_headers(config: SDKConfig) -> dict[str, str]:
+    if config.api_key is None:
+        return {}
+    return {API_KEY_HEADER: config.api_key}
 
 
 def _truncate(value: str) -> str:
@@ -155,7 +162,11 @@ class HTTPTransport:
             raise TrustLayerStateError("HTTP transport is closed.")
 
         try:
-            response = self._client.post(TRACES_INGEST_PATH, json=payload)
+            response = self._client.post(
+                TRACES_INGEST_PATH,
+                json=payload,
+                headers=_build_headers(self.config),
+            )
         except httpx.TimeoutException as exc:
             raise TrustLayerTransportError(
                 "Request to TrustLayer API timed out."

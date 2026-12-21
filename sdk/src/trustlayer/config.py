@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -65,6 +65,18 @@ def _validate_on_error(value: str) -> ErrorPolicy:
     return value  # type: ignore[return-value]
 
 
+def _validate_api_key(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TrustLayerValidationError("api_key must be a string or None.")
+    if not value or any(ch.isspace() for ch in value):
+        raise TrustLayerValidationError(
+            "api_key must not be empty or contain whitespace or control characters."
+        )
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class SDKConfig:
     """Immutable configuration for the TrustLayer Python SDK."""
@@ -74,6 +86,7 @@ class SDKConfig:
     agent_id: str
     timeout: float = 10.0
     on_error: ErrorPolicy = "log"
+    api_key: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "api_url", _validate_api_url(self.api_url))
@@ -89,3 +102,4 @@ class SDKConfig:
         )
         object.__setattr__(self, "timeout", _validate_timeout(self.timeout))
         object.__setattr__(self, "on_error", _validate_on_error(self.on_error))
+        object.__setattr__(self, "api_key", _validate_api_key(self.api_key))

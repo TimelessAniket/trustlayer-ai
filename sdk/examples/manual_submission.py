@@ -6,6 +6,7 @@ Required environment variables:
 
 Optional environment variables:
   TRUSTLAYER_API_URL     TrustLayer backend base URL (default: http://localhost:8000)
+  TRUSTLAYER_API_KEY     Scoped agent API key sent as X-API-Key
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ def _get_required_env(name: str) -> str:
 
 def main() -> None:
     api_url = os.environ.get("TRUSTLAYER_API_URL", "http://localhost:8000")
+    api_key = os.environ.get("TRUSTLAYER_API_KEY", "").strip() or None
     project_id = _get_required_env("TRUSTLAYER_PROJECT_ID")
     agent_id = _get_required_env("TRUSTLAYER_AGENT_ID")
 
@@ -34,6 +36,7 @@ def main() -> None:
         api_url=api_url,
         project_id=project_id,
         agent_id=agent_id,
+        api_key=api_key,
         timeout=10.0,
         on_error="raise",
     ) as client:

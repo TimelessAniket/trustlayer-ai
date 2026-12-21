@@ -25,6 +25,7 @@ class TrustLayer:
         project_id: str,
         agent_id: str,
         *,
+        api_key: str | None = None,
         timeout: float = 10.0,
         on_error: ErrorPolicy = "log",
         transport: httpx.BaseTransport | None = None,
@@ -33,6 +34,7 @@ class TrustLayer:
             api_url=api_url,
             project_id=project_id,
             agent_id=agent_id,
+            api_key=api_key,
             timeout=timeout,
             on_error=on_error,
         )
