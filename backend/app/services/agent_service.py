@@ -50,7 +50,12 @@ def list_project_agents(
     if search is not None:
         cleaned = search.strip()
         if cleaned:
-            conditions.append(Agent.name.ilike(f"%{cleaned}%"))
+            escaped = (
+                cleaned.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
+            conditions.append(Agent.name.ilike(f"%{escaped}%", escape="\\"))
 
     total = db.scalar(select(func.count(Agent.id)).where(*conditions)) or 0
     stmt = (
