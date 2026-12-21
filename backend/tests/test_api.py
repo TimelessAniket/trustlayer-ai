@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_current_user, get_db
 from app.db.session import get_engine
 from app.main import app
 from app.models import (
@@ -25,6 +25,7 @@ from app.models import (
     Trace,
     TraceStatus,
 )
+from tests.auth_helpers import create_test_user, grant_project_role
 
 
 @pytest.fixture()
@@ -45,11 +46,14 @@ def db_session() -> Generator[Session, None, None]:
 @pytest.fixture()
 def client(db_session: Session) -> Generator[TestClient, None, None]:
     """FastAPI TestClient wired to the isolated PostgreSQL test session."""
+    owner = create_test_user(db_session)
+    db_session.info["test_owner"] = owner
 
     def override_get_db() -> Generator[Session, None, None]:
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = lambda: owner
     try:
         with TestClient(app) as test_client:
             yield test_client
@@ -261,6 +265,11 @@ def test_trace_retrieval_filtering_and_nested_spans(
     base_time = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
     p1 = Project(name="Obs Project 1")
     p2 = Project(name="Obs Project 2")
+    db_session.add_all([p1, p2])
+    db_session.flush()
+    owner = db_session.info["test_owner"]
+    grant_project_role(db_session, p1, owner)
+    grant_project_role(db_session, p2, owner)
     a1 = Agent(project=p1, name="Agent 1", framework="langgraph")
     a2 = Agent(project=p2, name="Agent 2", framework="custom")
 
@@ -418,6 +427,9 @@ def test_evaluation_retrieval_and_filtering(
 ) -> None:
     now = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
     project = Project(name="Eval Project")
+    db_session.add(project)
+    db_session.flush()
+    grant_project_role(db_session, project, db_session.info["test_owner"])
     agent = Agent(project=project, name="Eval Agent")
     trace = Trace(agent=agent, status=TraceStatus.COMPLETED.value, start_time=now)
 

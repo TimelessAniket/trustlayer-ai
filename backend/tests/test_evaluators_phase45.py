@@ -387,9 +387,17 @@ def test_phase45_evaluators_end_to_end_with_engine_and_postgres() -> None:
         def override_get_db() -> Generator[Session, None, None]:
             yield db_session
 
+        from app.api.deps import get_current_user
+        from tests.auth_helpers import create_test_user, grant_project_role
+
+        owner = create_test_user(db_session)
         app.dependency_overrides[get_db] = override_get_db
+        app.dependency_overrides[get_current_user] = lambda: owner
         now = datetime.now(UTC)
         project = Project(name="P45 Project")
+        db_session.add(project)
+        db_session.flush()
+        grant_project_role(db_session, project, owner)
         agent = Agent(project=project, name="P45 Agent", framework="langgraph")
         trace = Trace(
             agent=agent,

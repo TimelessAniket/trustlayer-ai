@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy.orm import Session
 
-from app.api.deps import Settings, get_db, get_settings
+from app.api.deps import Settings, get_current_user, get_db, get_settings
 from app.api.v1.endpoints.evaluations import get_judge_provider
 from app.db.session import get_engine
 from app.evaluation import EvaluationEngine, build_default_registry
@@ -32,6 +32,7 @@ from app.models import (
     Trace,
     TraceStatus,
 )
+from tests.auth_helpers import create_test_user, grant_project_role
 
 SYNTH_API_KEY = "sk-SYNTHETIC_API_PHASE48_0123456789abcdef"
 
@@ -80,10 +81,14 @@ def db_session() -> Generator[Session, None, None]:
 
 @pytest.fixture()
 def client(db_session: Session) -> Generator[TestClient, None, None]:
+    owner = create_test_user(db_session)
+    db_session.info["test_owner"] = owner
+
     def override_get_db() -> Generator[Session, None, None]:
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = lambda: owner
     try:
         with TestClient(app) as test_client:
             yield test_client
@@ -99,6 +104,11 @@ def _seed_workspace(
     agent_a = Agent(project=project_a, name="Agent A", framework="langgraph")
     project_b = Project(name="Eval API Project B")
     agent_b = Agent(project=project_b, name="Agent B", framework="custom")
+    session.add_all([project_a, project_b])
+    session.flush()
+    if "test_owner" in session.info:
+        grant_project_role(session, project_a, session.info["test_owner"])
+        grant_project_role(session, project_b, session.info["test_owner"])
     trace_a = Trace(
         agent=agent_a,
         status=TraceStatus.COMPLETED.value,
@@ -365,12 +375,20 @@ def test_trigger_evaluation_idempotency_inactive_and_filters(
     assert dup_run.status_code == 200
     assert dup_run.json()["id"] == run_body["id"]
 
-    # Same idempotency_key reused for a DIFFERENT definition -> 409 Conflict
+    # Same idempotency_key reused for a DIFFERENT definition in project A -> 409 Conflict
+    def_a2 = client.post(
+        f"/api/v1/projects/{project_a.id}/evaluation-definitions",
+        json={
+            "name": "Run Suite Alt",
+            "version": "1.0.0",
+            "criteria": _deterministic_criteria(),
+        },
+    ).json()
     diff_def_run = client.post(
         "/api/v1/evaluations",
         json={
             "trace_id": str(trace_a.id),
-            "definition_id": def_b["id"],
+            "definition_id": def_a2["id"],
             "idempotency_key": "api-run-1",
         },
     )

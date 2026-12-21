@@ -462,6 +462,12 @@ def test_phase47b_engine_persistence_hides_raw_prompt_evidence_and_output() -> N
         assert outcome.summary.passed == 1
         assert outcome.summary.overall_score == Decimal("0.9000")
 
+        from app.api.deps import get_current_user
+        from tests.auth_helpers import create_test_user, grant_project_role
+
+        owner = create_test_user(db_session)
+        grant_project_role(db_session, project, owner)
+        app.dependency_overrides[get_current_user] = lambda: owner
         with TestClient(app) as client:
             res = client.get(f"/api/v1/evaluations/{outcome.run_id}")
             assert res.status_code == 200

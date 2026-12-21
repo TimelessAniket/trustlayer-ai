@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_current_user, get_db
 from app.core.exceptions import ValidationAppError
 from app.db.session import get_engine
 from app.evaluation import (
@@ -25,6 +25,7 @@ from app.evaluation import (
 from app.evaluation.judge import JudgeRequest, JudgeResponse, JudgeUsage
 from app.main import app
 from app.models import Agent, EvaluationRun, Project, Trace, TraceStatus
+from tests.auth_helpers import create_test_user, grant_project_role
 
 
 class _StubJudgeProvider:
@@ -61,10 +62,14 @@ def db_session() -> Generator[Session, None, None]:
 
 @pytest.fixture()
 def client(db_session: Session) -> Generator[TestClient, None, None]:
+    owner = create_test_user(db_session)
+    db_session.info["test_owner"] = owner
+
     def override_get_db() -> Generator[Session, None, None]:
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = lambda: owner
     try:
         with TestClient(app) as test_client:
             yield test_client
@@ -75,6 +80,10 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
 def _seed_trace(session: Session) -> tuple[Project, Trace]:
     now = datetime.now(UTC)
     project = Project(name="P49B Project")
+    session.add(project)
+    session.flush()
+    if "test_owner" in session.info:
+        grant_project_role(session, project, session.info["test_owner"])
     agent = Agent(project=project, name="P49B Agent", framework="langgraph")
     trace = Trace(
         agent=agent,

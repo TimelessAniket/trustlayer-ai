@@ -8,10 +8,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_current_agent_api_key, get_current_user, get_db
 from app.db.session import get_engine
 from app.main import app
 from app.models import Agent, LLMCall, Project, Span, ToolCall, Trace
+from app.services.api_key_service import AuthenticatedAgentKey
+from tests.auth_helpers import create_test_user, grant_project_role
 
 
 @pytest.fixture()
@@ -31,12 +33,33 @@ def db_session() -> Generator[Session, None, None]:
 
 @pytest.fixture()
 def client(db_session: Session) -> Generator[TestClient, None, None]:
-    """FastAPI TestClient wired to the isolated PostgreSQL test session."""
+    """FastAPI TestClient wired to the isolated PostgreSQL test session.
+
+    Uses a local scoped test key override so this suite stays focused on trace
+    payload validation, atomicity, and idempotency. End-to-end API-key
+    enforcement is covered without overrides in ``test_agent_api_keys.py``.
+    """
+
+    owner = create_test_user(db_session)
+    db_session.info["test_owner"] = owner
 
     def override_get_db() -> Generator[Session, None, None]:
         yield db_session
 
+    def override_agent_key() -> AuthenticatedAgentKey:
+        pid, aid = db_session.info["test_key_scope"]
+        return AuthenticatedAgentKey(
+            key_id=uuid.uuid4(),
+            project_id=pid,
+            agent_id=aid,
+            key_prefix="tl_test_000000000000",
+            pepper_version=1,
+            agent_is_active=True,
+        )
+
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = lambda: owner
+    app.dependency_overrides[get_current_agent_api_key] = override_agent_key
     try:
         with TestClient(app) as test_client:
             yield test_client
@@ -52,9 +75,14 @@ def _seed_project_and_agent(
     framework: str = "custom",
 ) -> tuple[Project, Agent]:
     project = Project(name=project_name)
+    db_session.add(project)
+    db_session.flush()
+    if "test_owner" in db_session.info:
+        grant_project_role(db_session, project, db_session.info["test_owner"])
     agent = Agent(project=project, name=agent_name, framework=framework)
-    db_session.add_all([project, agent])
+    db_session.add(agent)
     db_session.commit()
+    db_session.info["test_key_scope"] = (project.id, agent.id)
     return project, agent
 
 
@@ -218,22 +246,25 @@ def test_ingest_missing_project_or_agent_and_mismatch(
     p2, _ = _seed_project_and_agent(db_session, project_name="P2", agent_name="A2")
 
     # Missing project
+    db_session.info["test_key_scope"] = (missing_pid := uuid.uuid4(), a1.id)
     res_missing_project = client.post(
         "/api/v1/traces",
-        json=_base_payload(uuid.uuid4(), a1.id),
+        json=_base_payload(missing_pid, a1.id),
     )
     assert res_missing_project.status_code == 404
     assert res_missing_project.json()["code"] == "not_found"
 
     # Missing agent
+    db_session.info["test_key_scope"] = (p1.id, missing_aid := uuid.uuid4())
     res_missing_agent = client.post(
         "/api/v1/traces",
-        json=_base_payload(p1.id, uuid.uuid4()),
+        json=_base_payload(p1.id, missing_aid),
     )
     assert res_missing_agent.status_code == 404
     assert res_missing_agent.json()["code"] == "not_found"
 
     # Agent belongs to different project
+    db_session.info["test_key_scope"] = (p2.id, a1.id)
     res_mismatch = client.post(
         "/api/v1/traces",
         json=_base_payload(p2.id, a1.id),
@@ -394,6 +425,7 @@ def test_ingest_duplicate_external_trace_id_returns_409(
     )
 
     payload = _base_payload(project.id, agent.id, external_trace_id="dup-ext-001")
+    db_session.info["test_key_scope"] = (project.id, agent.id)
     first = client.post("/api/v1/traces", json=payload)
     assert first.status_code == 201
 
@@ -422,6 +454,7 @@ def test_ingest_duplicate_external_trace_id_returns_409(
         llm_calls=[],
         tool_calls=[],
     )
+    db_session.info["test_key_scope"] = (other_agent.project_id, other_agent.id)
     assert client.post("/api/v1/traces", json=other_payload).status_code == 201
 
 

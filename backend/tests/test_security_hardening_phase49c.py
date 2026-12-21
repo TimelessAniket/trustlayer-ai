@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_current_user, get_db
 from app.core.config import Settings
 from app.db.session import get_engine
 from app.evaluation.judge import JudgeResponseError, JudgeUnavailableError
@@ -31,6 +31,7 @@ from app.models import (
     Trace,
     TraceStatus,
 )
+from tests.auth_helpers import create_test_user, grant_project_role
 
 
 @pytest.fixture()
@@ -49,10 +50,14 @@ def db_session() -> Generator[Session, None, None]:
 
 @pytest.fixture()
 def client(db_session: Session) -> Generator[TestClient, None, None]:
+    owner = create_test_user(db_session)
+    db_session.info["test_owner"] = owner
+
     def override_get_db() -> Generator[Session, None, None]:
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = lambda: owner
     try:
         with TestClient(app) as test_client:
             yield test_client
@@ -163,6 +168,9 @@ def test_agent_search_escapes_sql_wildcards(
     db_session: Session,
 ) -> None:
     project = Project(name="Search Escape Project")
+    db_session.add(project)
+    db_session.flush()
+    grant_project_role(db_session, project, db_session.info["test_owner"])
     a1 = Agent(project=project, name="agent_100%_real", framework="custom")
     a2 = Agent(project=project, name="agentX1000Xreal", framework="custom")
     db_session.add_all([project, a1, a2])
@@ -183,6 +191,9 @@ def test_project_delete_cascades_all_evaluation_records(
 ) -> None:
     now = datetime.now(UTC)
     project = Project(name="Cascade Eval Project")
+    db_session.add(project)
+    db_session.flush()
+    grant_project_role(db_session, project, db_session.info["test_owner"])
     agent = Agent(project=project, name="Cascade Agent", framework="langgraph")
     trace = Trace(
         agent=agent,
