@@ -27,3 +27,31 @@ class ConflictError(AppError):
 
     def __init__(self, detail: str = "Resource conflict.") -> None:
         super().__init__(detail, status_code=409, code="conflict")
+
+
+class UnauthorizedError(AppError):
+    """Raised when authentication credentials are missing, invalid, or expired."""
+
+    def __init__(self, detail: str = "Authentication required.") -> None:
+        super().__init__(detail, status_code=401, code="unauthorized")
+
+
+class ForbiddenError(AppError):
+    """Raised when an authenticated principal lacks permission for an action."""
+
+    def __init__(self, detail: str = "Access denied.") -> None:
+        super().__init__(detail, status_code=403, code="forbidden")
+
+
+class TooManyRequestsError(AppError):
+    """Raised when a caller exceeds a configured rate limit."""
+
+    def __init__(self, detail: str = "Too many requests. Please try again later.") -> None:
+        super().__init__(detail, status_code=429, code="rate_limited")
+
+
+class ServiceUnavailableError(AppError):
+    """Raised when a required security dependency is temporarily unavailable."""
+
+    def __init__(self, detail: str = "Service temporarily unavailable.") -> None:
+        super().__init__(detail, status_code=503, code="service_unavailable")
