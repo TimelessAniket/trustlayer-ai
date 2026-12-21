@@ -11,7 +11,13 @@ from app.core.config import get_settings
 from app.core.exceptions import AppError
 
 ALLOWED_CORS_METHODS: list[str] = ["GET", "POST", "PATCH", "DELETE", "OPTIONS"]
-ALLOWED_CORS_HEADERS: list[str] = ["Content-Type", "Authorization", "X-API-Key"]
+ALLOWED_CORS_HEADERS: list[str] = [
+    "Content-Type",
+    "Authorization",
+    "X-API-Key",
+    "X-CSRF-Token",
+    "X-Client-Type",
+]
 
 
 class _PayloadTooLargeError(Exception):
