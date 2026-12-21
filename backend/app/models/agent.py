@@ -13,6 +13,7 @@ from sqlalchemy import (
     Index,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -41,6 +42,7 @@ class Agent(Base):
     __table_args__ = (
         CheckConstraint("length(trim(name)) > 0", name="name_not_empty"),
         CheckConstraint("length(trim(framework)) > 0", name="framework_not_empty"),
+        UniqueConstraint("id", "project_id", name="uq_agents_id_project_id"),
         Index("ix_agents_project_id_is_active", "project_id", "is_active"),
     )
 
