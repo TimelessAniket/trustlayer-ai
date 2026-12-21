@@ -12,6 +12,8 @@ from app.db.base import Base
 
 if TYPE_CHECKING:
     from app.models.agent import Agent
+    from app.models.api_key import AgentAPIKey
+    from app.models.membership import ProjectMembership
 
 
 class Project(Base):
@@ -47,4 +49,17 @@ class Project(Base):
         back_populates="project",
         cascade="all, delete-orphan",
         passive_deletes=True,
+    )
+    memberships: Mapped[list[ProjectMembership]] = relationship(
+        "ProjectMembership",
+        back_populates="project",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    api_keys: Mapped[list[AgentAPIKey]] = relationship(
+        "AgentAPIKey",
+        back_populates="project",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        overlaps="agent,api_keys",
     )

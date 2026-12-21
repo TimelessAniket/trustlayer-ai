@@ -23,6 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
 if TYPE_CHECKING:
+    from app.models.api_key import AgentAPIKey
     from app.models.project import Project
     from app.models.trace import Trace
 
@@ -97,4 +98,11 @@ class Agent(Base):
         back_populates="agent",
         cascade="all, delete-orphan",
         passive_deletes=True,
+    )
+    api_keys: Mapped[list[AgentAPIKey]] = relationship(
+        "AgentAPIKey",
+        back_populates="agent",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        overlaps="api_keys,project",
     )
