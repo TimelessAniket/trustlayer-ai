@@ -228,7 +228,7 @@ Top-level exports from `trustlayer`:
 ## Limitations
 
 - Authentication / API key management is **not** implemented yet.
-- LangGraph integration is **not** implemented yet.
+- LangGraph support is provided separately via the optional `trustlayer-langgraph` package in `integrations/langgraph/` (not bundled in the core SDK).
 - Batch or streaming span ingestion is **not** supported; traces are buffered in memory and submitted once upon completion.
 - Both synchronous (`TrustLayer`) and asynchronous (`AsyncTrustLayer`) clients are implemented.
 - The TrustLayer backend must be running and reachable to persist traces.

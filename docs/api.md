@@ -1,0 +1,217 @@
+# TrustLayer AI — Backend REST API Reference
+
+Base URL (local development): `http://127.0.0.1:8000/api/v1`
+
+Interactive OpenAPI schema (when backend is running): `http://127.0.0.1:8000/docs`
+
+> **Important:** Authentication and RBAC are **not** implemented yet. Endpoints enforce referential project/agent ownership only and are intended for local development use.
+
+## Common Conventions
+
+### Pagination & Limits
+List endpoints return `PaginatedResponse[T]`:
+
+```json
+{
+  "items": [],
+  "total": 0,
+  "limit": 20,
+  "offset": 0
+}
+```
+
+- `limit`: integer `1..100` (default `20`).
+- `offset`: integer `>= 0` (default `0`).
+
+### Error Responses
+Domain and server errors return consistent JSON (`ErrorResponse`):
+
+```json
+{
+  "detail": "Project '...' not found.",
+  "code": "not_found"
+}
+```
+
+| HTTP Status | `code` | Meaning |
+|---|---|---|
+| `404` | `not_found` | Requested project, agent, trace, definition, or evaluation run does not exist |
+| `409` | `conflict` / `integrity_error` | Duplicate `(agent_id, external_trace_id)`, duplicate `(project_id, name, version)`, reused `idempotency_key` with a different definition, or DB integrity conflict |
+| `413` | `payload_too_large` | Request body exceeded `MAX_REQUEST_BODY_BYTES` (default `10 MiB`) |
+| `422` | `validation_error` *(or FastAPI schema error)* | Invalid payload, unknown field (`extra="forbid"`), project/agent mismatch, inactive definition, unknown evaluator type, invalid category, invalid params, or unsafe judge provider config |
+| `500` | `database_error` | Generic database error without SQL or credential leakage |
+
+---
+
+## Health
+
+### `GET /api/v1/health`
+Reports API process liveness only (does **not** probe PostgreSQL or Redis connectivity).
+
+```json
+{
+  "status": "ok",
+  "service": "trustlayer-ai-api",
+  "environment": "development",
+  "version": "0.1.0"
+}
+```
+
+---
+
+## Projects
+
+- `POST /api/v1/projects` (`201 Created`)
+  - Body: `{"name": "Support Agents", "description": "Optional workspace note"}` (`name` required, non-empty, max `255`).
+- `GET /api/v1/projects` (`200 OK`)
+  - Paginated list ordered newest first.
+- `GET /api/v1/projects/{project_id}` (`200 OK` | `404`)
+- `PATCH /api/v1/projects/{project_id}` (`200 OK` | `404` | `422`)
+  - Partial update for `name` and/or `description`.
+- `DELETE /api/v1/projects/{project_id}` (`204 No Content` | `404`)
+  - Cascades deletion to agents, traces, spans, LLM calls, tool calls, evaluation definitions, evaluation runs, and evaluation results.
+
+---
+
+## Agents
+
+- `POST /api/v1/projects/{project_id}/agents` (`201 Created` | `404` | `422`)
+  - Body: `name` (required), `description` (optional), `framework` (default `"custom"`, matches `^[a-z][a-z0-9_-]{0,63}$`), `configuration` (JSON object, do not store secrets), `is_active` (default `true`).
+- `GET /api/v1/projects/{project_id}/agents` (`200 OK` | `404`)
+  - Filters: `framework`, `is_active`, `search` (wildcards `%`, `_`, `\` are escaped literally), `limit`, `offset`.
+  - Defers `configuration` JSONB for lightweight list queries.
+- `GET /api/v1/agents/{agent_id}` (`200 OK` | `404`)
+- `PATCH /api/v1/agents/{agent_id}` (`200 OK` | `404` | `422`)
+  - Partial update for `name`, `description`, `framework`, `configuration`.
+- `PATCH /api/v1/agents/{agent_id}/status` (`200 OK` | `404` | `422`)
+  - Body: `{"is_active": false}`.
+- `DELETE /api/v1/agents/{agent_id}` (`204 No Content` | `404`)
+  - Cascades deletion to the agent's traces, spans, calls, agent-scoped definitions, runs, and results.
+
+---
+
+## Traces
+
+### `POST /api/v1/traces` (`201 Created` | `404` | `409` | `422`)
+Atomically ingests one framework-neutral trace with spans, LLM calls, and tool calls in a single PostgreSQL transaction.
+
+- Limits: max `500` spans, `500` LLM calls, `500` tool calls, max span depth `64`.
+- Duplicate protection: `(agent_id, external_trace_id)` is unique when `external_trace_id` is non-null (`409 Conflict`).
+- Timestamps must be timezone-aware ISO 8601 strings.
+- Returns `id`, `project_id`, `agent_id`, `external_trace_id`, `status`, `span_count`, `llm_call_count`, `tool_call_count`, `span_id_map`, and `created_at`.
+
+Example request:
+
+```json
+{
+  "project_id": "11111111-1111-1111-1111-111111111111",
+  "agent_id": "22222222-2222-2222-2222-222222222222",
+  "external_trace_id": "support-run-001",
+  "status": "completed",
+  "input_data": { "query": "Where is order ORD-42?" },
+  "output_data": { "answer": "Order ORD-42 has shipped." },
+  "start_time": "2026-12-21T10:00:00Z",
+  "end_time": "2026-12-21T10:00:00.850Z",
+  "spans": [
+    {
+      "span_id": "root",
+      "parent_span_id": null,
+      "name": "agent",
+      "span_type": "agent",
+      "status": "completed",
+      "metadata": { "framework": "custom" },
+      "start_time": "2026-12-21T10:00:00Z",
+      "end_time": "2026-12-21T10:00:00.850Z"
+    }
+  ],
+  "llm_calls": [],
+  "tool_calls": []
+}
+```
+
+### Trace Retrieval Endpoints (Read-Only)
+- `GET /api/v1/traces` — filters: `agent_id`, `project_id`, `status` (`running` | `completed` | `failed`), `start_from`, `start_to`, `sort_by` (`created_at` | `start_time`), `sort_order` (`asc` | `desc`), `limit`, `offset`. Omits `input_data`/`output_data` JSONB for lightweight list responses.
+- `GET /api/v1/traces/{trace_id}` — full trace detail including `input_data`, `output_data`, `span_count`, `evaluation_run_count`.
+- `GET /api/v1/traces/{trace_id}/spans` — `TraceSpansResponse` (`trace_id`, `total`, `items` hierarchical span tree with nested `children`).
+- `GET /api/v1/traces/{trace_id}/llm-calls` — paginated LLM calls.
+- `GET /api/v1/traces/{trace_id}/tool-calls` — paginated tool calls.
+
+---
+
+## Evaluation Definitions (Immutable Versions)
+
+Definitions are versioned and **immutable after creation** — there is no `PUT` or general `PATCH` endpoint for editing `criteria`, `name`, or `version`. To change criteria, create a new version.
+
+### `POST /api/v1/projects/{project_id}/evaluation-definitions` (`201 Created` | `404` | `409` | `422`)
+Validates:
+- `project_id` exists (`404`).
+- Optional `agent_id` exists (`404`) and belongs to `project_id` (`422`).
+- `(project_id, name, version)` is unique (`409`).
+- Every criterion `metric_name` is unique within the definition (`422`).
+- Every criterion `type` is known and its `params` pass evaluator validation (`422`).
+- Deterministic evaluators match their canonical `category` (`422`); `llm_judge` may target any supported category.
+
+Example request:
+
+```json
+{
+  "agent_id": "22222222-2222-2222-2222-222222222222",
+  "name": "Order Support Suite",
+  "version": "1.0.0",
+  "description": "Deterministic checks for support agent traces",
+  "criteria": [
+    {
+      "type": "trace_execution_success",
+      "metric_name": "exec_ok",
+      "category": "task_completion",
+      "params": {}
+    },
+    {
+      "type": "required_phrases",
+      "metric_name": "order_phrases",
+      "category": "response_correctness",
+      "params": { "phrases": ["ORD-42", "shipped"], "output_path": "answer" },
+      "weight": "2.0"
+    },
+    {
+      "type": "sensitive_data_exposure",
+      "metric_name": "secret_scan",
+      "category": "security",
+      "params": { "severity": "critical" }
+    }
+  ]
+}
+```
+
+### Other Definition Endpoints
+- `GET /api/v1/projects/{project_id}/evaluation-definitions` (`200 OK` | `404`) — paginated summaries with `criterion_count`; filters: `agent_id`, `is_active`, `name`, `limit`, `offset`.
+- `GET /api/v1/evaluation-definitions/{definition_id}` (`200 OK` | `404`) — full definition including `criteria`.
+- `PATCH /api/v1/evaluation-definitions/{definition_id}/status` (`200 OK` | `404` | `422`) — body strictly `{"is_active": false}` (`extra="forbid"`).
+
+---
+
+## Evaluations
+
+### `POST /api/v1/evaluations` (`201 Created` | `200 OK` replay | `404` | `409` | `422`)
+Synchronously executes an active persisted evaluation definition against a trace and persists `EvaluationRun` + all `EvaluationResult` rows atomically.
+
+Request body:
+
+```json
+{
+  "trace_id": "33333333-3333-3333-3333-333333333333",
+  "definition_id": "44444444-4444-4444-4444-444444444444",
+  "idempotency_key": "eval-support-run-001-v1"
+}
+```
+
+**Idempotency behavior:**
+- Exact replay (same `trace_id`, `definition_id`, and `idempotency_key`) returns **`200 OK`** with the previously persisted run without re-executing evaluators—even if the definition was subsequently deactivated.
+- Reusing the same `idempotency_key` for the same `trace_id` with a **different** `definition_id` returns **`409 Conflict`**.
+- New evaluations (no key or a new key) targeting an inactive definition return **`422`**.
+- Note: Direct Python calls to `EvaluationEngine.evaluate_trace(...)` check `is_active` first and raise `ConflictError` on duplicate `(trace_id, idempotency_key)`.
+
+### Evaluation Retrieval Endpoints
+- `GET /api/v1/evaluations` (`200 OK`) — paginated `EvaluationRunSummaryResponse`; filters: `trace_id`, `project_id`, `agent_id`, `definition_id`, `status` (`pending` | `running` | `completed` | `failed`), `metric_name`, `passed`, `created_from`, `created_to`, `sort_order` (`asc` | `desc`), `limit`, `offset`.
+- `GET /api/v1/evaluations/{evaluation_run_id}` (`200 OK` | `404`) — full `EvaluationRunDetailResponse` including `definition_snapshot` (`criteria`, `evaluator_versions`, `include_warnings`), `category_scores`, `overall_score`, and ordered `results`.
+- `GET /api/v1/evaluations/{evaluation_run_id}/results` (`200 OK` | `404`) — paginated `EvaluationResultResponse`; filters: `metric_name`, `passed`, `status` (`passed` | `failed` | `warning` | `skipped` | `error`), `category`, `limit`, `offset`.

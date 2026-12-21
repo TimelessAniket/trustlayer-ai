@@ -2,244 +2,170 @@
 
 **Agent Evaluation, Observability & Governance Platform**
 
-TrustLayer AI is a production-oriented platform designed to help teams evaluate, observe, and govern AI agent systems.
+TrustLayer AI helps engineering teams observe, evaluate, and govern AI agent systems across any framework. It captures structured execution traces (spans, LLM calls, and tool calls), persists versioned evaluation definitions, runs deterministic and optional consent-gated LLM-as-judge checks, and tracks reproducible evaluation scores over time.
 
-> **Project Status:** Phase 3A — Project Foundation, Database Architecture, REST API, and Trace Ingestion API are implemented. Authentication, LangGraph integration, Python SDK, evaluation engine, Celery jobs, and dashboard UI are not yet implemented.
+> **Project Status:** Phase 4.9 complete — FastAPI backend, PostgreSQL 16 schema/migrations, REST APIs, atomic trace ingestion, standalone Python SDK (`sdk/`), optional LangGraph integration (`integrations/langgraph/`), 13 built-in deterministic evaluators, optional consent-gated LLM judge core & OpenAI-compatible adapter, and API security hardening are implemented and tested.
+>
+> **Not yet implemented:** Authentication/RBAC, Celery background workers, batch evaluation, frontend observability dashboard UI, and PyPI package publishing. Do **not** expose directly to untrusted networks or production multi-tenant traffic.
+
+## Architecture Overview
+
+```text
+┌────────────────────────┐     ┌─────────────────────────┐
+│  Custom Python Agent   │     │   LangGraph Agent       │
+│  (any framework)       │     │   (optional package)    │
+└───────────┬────────────┘     └────────────┬────────────┘
+            │                               │
+            │                  ┌────────────▼────────────┐
+            │                  │  trustlayer-langgraph   │
+            │                  │  (callbacks + wrapper)  │
+            │                  └────────────┬────────────┘
+            └───────────────┬───────────────┘
+                            │
+               ┌────────────▼────────────┐
+               │   trustlayer SDK        │
+               │   (sync/async httpx)    │
+               └────────────┬────────────┘
+                            │ POST /api/v1/traces
+               ┌────────────▼────────────┐      ┌─────────────────┐
+               │   FastAPI Backend       ├─────►│  PostgreSQL 16  │
+               │   • REST API (/api/v1)  │      │  (9 tables)     │
+               │   • Evidence Loader     │      └─────────────────┘
+               │   • Evaluation Engine   │      ┌─────────────────┐
+               │   • 13 Deterministic    ├─────►│  Redis 7        │
+               │     Evaluators          │      │  (configured)   │
+               │   • Optional LLM Judge  │      └─────────────────┘
+               └────────────┬────────────┘
+                            │ (optional, consent-gated)
+               ┌────────────▼────────────┐
+               │ OpenAI-Compatible API   │
+               │ (disabled by default)   │
+               └─────────────────────────┘
+```
+
+## Key Capabilities
+
+- **Framework-independent trace ingestion:** Atomic single-transaction persistence of traces, nested spans, LLM calls, and tool calls (`POST /api/v1/traces`).
+- **Standalone Python SDK (`sdk/`):** Sync (`TrustLayer`) and async (`AsyncTrustLayer`) clients with automatic or manual submission, nested `ContextVar` spans, and zero backend/LangGraph dependencies.
+- **Optional LangGraph integration (`integrations/langgraph/`):** Automatic capture for `invoke()`, `ainvoke()`, `stream()`, `astream()`, and `astream_events(version="v2")` with privacy-first `RedactionConfig` defaults.
+- **Versioned evaluation definitions:** Immutable `(project_id, name, version)` rulesets with DB-enforced project/agent ownership and category matching.
+- **Deterministic evaluation engine:** 13 built-in evaluators across `task_completion`, `response_correctness`, `tool_accuracy`, and `security`, with `Decimal` aggregation, honest `skipped` handling, and reproducible `definition_snapshot`s.
+- **Optional LLM-as-judge:** Provider-independent `JudgeProvider` contract, pre-egress redaction, untrusted-data framing, strict JSON verdict parsing, and SSRF-defensive `OpenAICompatibleJudgeProvider` (disabled by default).
 
 ## Technology Stack
 
-### Backend (`backend/`)
-- **Python 3.11+**
-- **FastAPI** — API framework
-- **SQLAlchemy 2.0** — ORM and database access
-- **PostgreSQL** — Primary relational database
-- **Alembic** — Database schema migrations
-- **Redis** — Broker and cache infrastructure
-- **Celery** — Asynchronous background task queue
-- **LangGraph** — Agent workflow orchestration framework
-
-### Frontend (`frontend/`)
-- **React**
-- **TypeScript**
-- **Vite**
-- **Tailwind CSS**
+- **Backend (`backend/`):** Python 3.11+, FastAPI, SQLAlchemy 2.x, PostgreSQL 16, Alembic, Pydantic, `httpx`, Redis 7 (configured), Celery (skeleton only)
+- **SDK (`sdk/`):** Python 3.11+, `httpx` only
+- **LangGraph Integration (`integrations/langgraph/`):** Python 3.11+, `trustlayer`, `langgraph==0.6.11`, `langchain-core==1.9.5` (tested baseline)
+- **Frontend (`frontend/`):** React, TypeScript, Vite, Tailwind CSS (Phase 1 starter scaffold)
 
 ## Repository Structure
 
 ```text
 trustlayer-ai/
-├── .env.example          # Shared environment variable placeholders
-├── .gitignore
-├── docker-compose.yml    # Local PostgreSQL and Redis services
-├── README.md
-├── backend/              # FastAPI service, DB/migration setup, Celery config
-└── frontend/             # React + TypeScript + Vite + Tailwind CSS app
+├── .env.example                 # Local environment variable placeholders
+├── docker-compose.yml           # Local PostgreSQL 16 (port 5433) & Redis 7 (port 6379)
+├── docs/
+│   ├── api.md                   # Complete REST API reference (/api/v1)
+│   ├── evaluations.md           # Evaluation engine, evaluators, scoring & judge guide
+│   └── security-and-privacy.md  # Security controls, privacy defaults & deployment notes
+├── backend/                     # FastAPI API, models, Alembic, evaluation engine
+├── sdk/                         # Standalone Python SDK (trustlayer)
+├── integrations/langgraph/      # Optional LangGraph integration (trustlayer-langgraph)
+└── frontend/                    # React + TypeScript + Vite + Tailwind CSS starter
 ```
 
-## Local Setup
+## Documentation
 
-### 1. Environment Configuration
+- **[Backend REST API Reference](docs/api.md)** — all `/api/v1` endpoints, request/response schemas, filtering, pagination, errors, and idempotency semantics.
+- **[Evaluation Engine Guide](docs/evaluations.md)** — definition versioning, all 13 deterministic evaluators, result statuses, scoring, snapshots, and optional LLM judge configuration.
+- **[Security & Privacy Guide](docs/security-and-privacy.md)** — request limits, CORS, security headers, redaction limits, SSRF defenses, DNS rebinding residual risk, and pre-deployment requirements.
+- **[Python SDK README](sdk/README.md)** — local install, sync/async clients, nested spans, LLM/tool recording, manual submission, and error policies.
+- **[LangGraph Integration README](integrations/langgraph/README.md)** — local install, `invoke`/`ainvoke`/`stream`/`astream`/`astream_events`, callback preservation, and privacy defaults.
 
-Copy the example environment file and update values as needed:
+## Local Development Setup (Windows PowerShell)
+
+### 1. Configure Environment
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Key variables:
-- `DATABASE_URL` — PostgreSQL SQLAlchemy connection URL (`postgresql+psycopg://...`)
-- `REDIS_URL` — Redis connection URL
-- `LLM_API_KEY` — Placeholder for your LLM provider API key
-- `LLM_MODEL` — Placeholder for the target LLM model identifier
+Local defaults in `.env.example` target Docker services bound strictly to `127.0.0.1` (PostgreSQL on port `5433` to avoid colliding with a native Windows PostgreSQL service on `5432`, Redis on port `6379`). External LLM judging is disabled by default (`LLM_JUDGE_ENABLED=false`). Replace default credentials before any non-local deployment; see [docs/security-and-privacy.md](docs/security-and-privacy.md).
 
-Optionally, copy `frontend/.env.example` to `frontend/.env` if you need to override `VITE_API_BASE_URL`.
-
-### 2. Infrastructure Services (PostgreSQL & Redis)
-
-Requires Docker Desktop / Docker Engine with Compose:
+### 2. Start PostgreSQL & Redis
 
 ```powershell
 docker compose up -d
+docker compose ps
 ```
 
-To stop services:
-
-```powershell
-docker compose down
-```
-
-> Local development defaults in `docker-compose.yml` are strictly for local use. Change credentials before deploying to any shared or non-local environment.
-
-### 3. Backend Setup & Run
+### 3. Install Backend, Run Migrations & Start API
 
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+alembic upgrade head
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 On macOS/Linux, activate the virtual environment with `source .venv/bin/activate`.
 
-Health-check endpoint:
-- `GET http://localhost:8000/api/v1/health`
+API & docs:
+- `GET http://127.0.0.1:8000/api/v1/health` *(process liveness only)*
+- `http://127.0.0.1:8000/docs` *(interactive OpenAPI UI)*
 
-Note: In Phase 1, `/api/v1/health` reports service liveness metadata only. It does not probe PostgreSQL or Redis connectivity yet.
+### 4. Install Local SDK & Optional LangGraph Integration
 
-### 4. Frontend Setup & Run
+Neither package is published to PyPI yet. Install locally from the repository root:
+
+```powershell
+pip install -e ./sdk
+pip install -e ./integrations/langgraph   # optional
+```
+
+### 5. Start Frontend Starter
 
 ```powershell
 cd frontend
-npm install
-npm run dev
+npm.cmd install   # use npm instead of npm.cmd outside restricted PowerShell policies
+npm.cmd run dev
 ```
 
-On Windows PowerShell where script execution policy blocks `npm.ps1`, use `npm.cmd` instead.
+Default URL: `http://127.0.0.1:5173`.
 
-Default dev server URL:
-- `http://localhost:5173`
+## Running Tests & Lint
 
-## Trace Ingestion API (`POST /api/v1/traces`)
+```powershell
+# Backend (requires local Docker PostgreSQL on port 5433)
+backend\.venv\Scripts\pytest.exe -c backend/pyproject.toml backend/tests -v
+backend\.venv\Scripts\ruff.exe check --config backend/pyproject.toml backend
 
-External agents (regardless of framework) submit a complete execution trace to TrustLayer AI in one atomic HTTP request:
+# Standalone Python SDK (no DB/Docker required)
+backend\.venv\Scripts\pytest.exe -c sdk/pyproject.toml sdk/tests -q
 
-- **Endpoint:** `POST http://localhost:8000/api/v1/traces`
-- **Success status:** `201 Created`
-- **Atomicity:** The trace, spans, LLM calls, and tool calls are persisted in a single PostgreSQL transaction. Any validation or persistence error rolls back the entire submission.
-- **Span references:** Each span uses a client-scoped `span_id` (any unique non-empty string up to 255 chars). Child spans set `parent_span_id` to another submitted span's `span_id`; `llm_calls` and `tool_calls` reference submitted spans via `span_id`. The server generates PostgreSQL UUIDs and returns the mapping in `span_id_map`.
-- **Limits:** Up to `500` spans, `500` LLM calls, `500` tool calls, and max span nesting depth of `64` per submission.
-- **Duplicate protection:** `(agent_id, external_trace_id)` is unique when `external_trace_id` is non-null. Resubmitting the same pair returns `409 Conflict` without overwriting the existing trace.
-- **Timestamps:** All timestamps must be timezone-aware ISO 8601 strings (e.g., `2026-12-20T10:00:00Z`). If `end_time` is provided and `total_latency_ms` / `latency_ms` is omitted, duration is computed automatically. If `total_tokens` is omitted on an LLM call, it defaults to `input_tokens + output_tokens`.
-- **Note on trace metadata:** The current database schema stores structured step metadata on individual `spans.metadata` records rather than a trace-level `metadata` column. Do not include API keys or secrets in metadata fields.
-
-### Example Request
-
-```json
-{
-  "project_id": "11111111-1111-1111-1111-111111111111",
-  "agent_id": "22222222-2222-2222-2222-222222222222",
-  "external_trace_id": "run-2026-12-20-001",
-  "status": "completed",
-  "input_data": { "query": "Summarize Q4 metrics" },
-  "output_data": { "answer": "Revenue increased by 12%." },
-  "start_time": "2026-12-20T10:00:00Z",
-  "end_time": "2026-12-20T10:00:01.250Z",
-  "spans": [
-    {
-      "span_id": "root",
-      "parent_span_id": null,
-      "name": "agent_execution",
-      "span_type": "agent",
-      "status": "completed",
-      "metadata": { "framework": "custom", "version": "1.0" },
-      "start_time": "2026-12-20T10:00:00Z",
-      "end_time": "2026-12-20T10:00:01.250Z"
-    },
-    {
-      "span_id": "llm-1",
-      "parent_span_id": "root",
-      "name": "plan_step",
-      "span_type": "llm",
-      "status": "completed",
-      "input_data": { "messages": [{ "role": "user", "content": "Summarize Q4 metrics" }] },
-      "output_data": { "content": "Calling report tool" },
-      "start_time": "2026-12-20T10:00:00.100Z",
-      "end_time": "2026-12-20T10:00:00.700Z"
-    },
-    {
-      "span_id": "tool-1",
-      "parent_span_id": "llm-1",
-      "name": "fetch_metrics",
-      "span_type": "tool",
-      "status": "completed",
-      "start_time": "2026-12-20T10:00:00.750Z",
-      "end_time": "2026-12-20T10:00:01.100Z"
-    }
-  ],
-  "llm_calls": [
-    {
-      "span_id": "llm-1",
-      "provider": "openai",
-      "model_name": "gpt-4o-mini",
-      "input_tokens": 120,
-      "output_tokens": 35,
-      "estimated_cost": "0.000185",
-      "latency_ms": 590,
-      "request_metadata": { "temperature": 0.1 },
-      "response_metadata": { "finish_reason": "tool_calls" }
-    }
-  ],
-  "tool_calls": [
-    {
-      "span_id": "tool-1",
-      "tool_name": "fetch_q4_metrics",
-      "arguments": { "quarter": "Q4" },
-      "result": { "growth_pct": 12.0 },
-      "status": "completed",
-      "latency_ms": 340
-    }
-  ]
-}
+# Optional LangGraph integration (no DB/Docker required)
+$env:PYTHONPATH='integrations/langgraph/src;sdk/src'
+backend\.venv\Scripts\pytest.exe -c integrations/langgraph/pyproject.toml integrations/langgraph/tests -q
 ```
 
-### Example Response (`201 Created`)
+## Current Implementation Status
 
-```json
-{
-  "id": "33333333-3333-3333-3333-333333333333",
-  "project_id": "11111111-1111-1111-1111-111111111111",
-  "agent_id": "22222222-2222-2222-2222-222222222222",
-  "external_trace_id": "run-2026-12-20-001",
-  "status": "completed",
-  "span_count": 3,
-  "llm_call_count": 1,
-  "tool_call_count": 1,
-  "span_id_map": {
-    "root": "44444444-4444-4444-4444-444444444444",
-    "llm-1": "55555555-5555-5555-5555-555555555555",
-    "tool-1": "66666666-6666-6666-6666-666666666666"
-  },
-  "created_at": "2026-12-20T10:00:02.000000Z"
-}
-```
+**Implemented & Verified (Phases 1–4.9):**
+- Monorepo separating `backend/`, `sdk/`, `integrations/langgraph/`, `frontend/`, and `docs/`.
+- PostgreSQL 16 schema (9 tables) with linear Alembic chain (`97d450612170` → `2820de76130e` → `4f92a7c1d8b3`).
+- REST APIs for projects, agents, trace ingestion/retrieval, immutable evaluation definitions, and synchronous evaluation runs/results.
+- Standalone Python SDK (`trustlayer`) and optional LangGraph instrumentation (`trustlayer-langgraph`).
+- Evaluation engine with 13 deterministic evaluators and optional consent-gated `llm_judge` (`OpenAICompatibleJudgeProvider` verified with mocked HTTP).
+- Security hardening: request size limit (`10 MiB`), explicit CORS hardening, security headers, SQL wildcard escaping, and SSRF/DNS validation for judge URLs.
 
-After ingestion, retrieve the trace via:
-- `GET /api/v1/traces/{id}`
-- `GET /api/v1/traces/{id}/spans`
-- `GET /api/v1/traces/{id}/llm-calls`
-- `GET /api/v1/traces/{id}/tool-calls`
-
-### Common Error Responses
-
-| Status | Cause |
-|---|---|
-| `404 Not Found` | `project_id` or `agent_id` does not exist |
-| `409 Conflict` | Duplicate `(agent_id, external_trace_id)` or DB integrity conflict |
-| `422 Unprocessable Entity` | Project-agent mismatch, duplicate `span_id`, orphan/unknown `parent_span_id`, circular span graph, invalid timestamps/durations, unknown LLM/tool `span_id` reference, invalid token counts/cost, or exceeded submission limits |
-| `500 Internal Server Error` | Generic database failure without exposing internal SQL or credentials |
-
-### Submitting From an External Agent
-
-1. Create a project (`POST /api/v1/projects`) and register the agent (`POST /api/v1/projects/{project_id}/agents`).
-2. Record execution spans, timestamps, LLM usage, and tool invocations in memory during the agent run (using any framework).
-3. At the end of the run, `POST` the JSON payload to `/api/v1/traces` with `Content-Type: application/json`.
-
-## Current Phase Scope
-
-Included through Phase 3A:
-- Monorepo layout separating `backend/` and `frontend/`
-- FastAPI app entry point, environment-based config, `/api/v1/health`, modular routing and dependencies
-- SQLAlchemy 2.x models (8 tables) and Alembic migrations (`97d450612170`, `2820de76130e`)
-- REST API for projects, agents, read-only trace/evaluation retrieval, and atomic trace ingestion (`POST /api/v1/traces`)
-- Celery app configuration wired to `REDIS_URL` (no tasks yet)
-- React + TypeScript + Vite + Tailwind CSS starter foundation
-- Docker Compose configuration for local PostgreSQL and Redis
-
-Explicitly deferred to later phases:
-- Authentication & authorization / API key management
-- Framework integrations (e.g., LangGraph) and Python SDK
-- Evaluation engine & governance policies
-- Celery background processing jobs
-- Observability dashboard UI
-
+**Known Limitations (Not Yet Implemented):**
+- No authentication, authorization, RBAC, or ingestion API keys.
+- No rate limiting, automated data retention/TTL purge, or production deployment manifests.
+- No Celery tasks/workers or batch evaluation endpoints (`celery_app.py` is a configuration skeleton).
+- No frontend observability dashboard UI (`frontend/` is a Phase 1 starter).
+- No live third-party LLM provider calls verified yet (mocked `httpx.MockTransport` tests only); no DNS-rebinding IP pinning or judge pricing settings wiring yet.
+- No trace-level `tool_calls_captured` flag (empty `tool_calls` collections return `skipped`).
+- `trustlayer` and `trustlayer-langgraph` are local monorepo packages (not published to PyPI).
