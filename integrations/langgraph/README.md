@@ -50,6 +50,8 @@ python -m venv .build-venv
 ## Synchronous Usage (`invoke()`)
 
 ```python
+import os
+
 from trustlayer import TrustLayer
 from trustlayer_langgraph import RedactionConfig, instrument_graph
 
@@ -57,6 +59,7 @@ with TrustLayer(
     api_url="http://localhost:8000",
     project_id="11111111-1111-1111-1111-111111111111",
     agent_id="22222222-2222-2222-2222-222222222222",
+    api_key=os.environ.get("TRUSTLAYER_API_KEY"),  # sent as X-API-Key header
     timeout=10.0,
     on_error="log",
 ) as client:

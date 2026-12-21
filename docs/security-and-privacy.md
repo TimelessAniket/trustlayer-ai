@@ -51,9 +51,17 @@ Copy `.env.example` to `.env` for local development (never commit `.env` with re
 | `LLM_PROVIDER` / `LLM_BASE_URL` | Commented (`openai_compatible`) | HTTPS endpoint only |
 | `LLM_ALLOW_LOCALHOST_HTTP` | `false` | Keep `false` outside local development |
 
+## Authentication, RBAC & Agent API Keys (Implemented in Phase 5A)
+- **User auth:** Argon2id password hashing (`12–128` chars), short-lived HS256 JWT access tokens (`15 min`), opaque SHA-256-hashed refresh tokens with `SELECT ... FOR UPDATE` rotation and family reuse revocation, and fail-closed Redis-backed login rate limiting (`429`/`503`).
+- **Project RBAC:** Explicit hierarchy `owner > admin > member > viewer` with transactional last-owner protection (`SELECT ... FOR UPDATE` on `projects`). Non-members receive `404` to prevent UUID enumeration.
+- **Browser sessions & CSRF (Phase 5A.7–5A.8):** Browser clients keep the short-lived access JWT in memory only (zero `localStorage`/`sessionStorage`). The refresh token lives strictly in an `HttpOnly` cookie (`Path=/api/v1/auth`, `SameSite=lax`, `Secure=true` in production, no `Domain` attribute). Cookie-authenticated `/auth/refresh` and `/auth/logout` enforce a **signed, session-bound double-submit CSRF token** (`<nonce>.<hmac_sha256>` keyed by `AUTH_JWT_SECRET_KEY` and bound to `sha256(refresh_token)`), defeating both sibling-subdomain cookie injection and cross-session token reuse.
+- **Deployment topology note:** Same-site deployments (or reverse proxy routing `/api` and frontend on one origin) should keep `SameSite=lax`. Truly cross-site deployments require HTTPS with `SameSite=none; Secure` and explicit `CORS_ORIGINS`. Never trust arbitrary `X-Forwarded-For` headers without explicit reverse-proxy configuration.
+- **Scoped agent ingestion API keys:** Format `tl_<env>_<key_id>_<secret>`, stored as pepper-versioned HMAC-SHA-256 hex digests, verified with `hmac.compare_digest` via indexed `key_prefix` lookup. Plaintext key returned **once** at creation only; revoked, expired, pepper-mismatched, and invalid keys fail with generic `401`. Inactive agents reject ingestion with `403`. Keys cannot access other agents/projects, and user JWTs are not accepted on `POST /api/v1/traces`.
+- **Key rotation:** Create a replacement key, update the agent's `TRUSTLAYER_API_KEY` secret, confirm `last_used_at` advances, then revoke the old key with `DELETE .../api-keys/{key_id}`.
+
 ## Required Before Hosted Deployment
 
-1. **Authentication & RBAC:** User accounts (Argon2id), sessions/short-lived JWTs, project memberships (`owner`, `admin`, `member`), and hashed project-scoped `X-API-Key` credentials for agent trace ingestion.
-2. **Rate limiting:** Reverse-proxy or Redis-backed rate limits on ingestion, evaluation, and public routes.
-3. **TLS termination & secret management:** HTTPS everywhere, rotated DB/Redis/LLM credentials, outbound egress proxy for judge requests.
+1. **Auth polish & browser sessions:** `HttpOnly` cookie refresh transport + CSRF protection for browser clients, email invitations, and password-reset delivery.
+2. **Global rate limiting:** Reverse-proxy/ingress rate limits on ingestion, evaluation, and public routes (in addition to Redis login throttling).
+3. **TLS termination & secret management:** HTTPS everywhere, rotated DB/Redis/JWT/pepper/LLM credentials, outbound egress proxy for judge requests.
 4. **Backups & retention:** Automated PostgreSQL backups and TTL purge policies.

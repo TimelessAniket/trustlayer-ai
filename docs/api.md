@@ -4,7 +4,11 @@ Base URL (local development): `http://127.0.0.1:8000/api/v1`
 
 Interactive OpenAPI schema (when backend is running): `http://127.0.0.1:8000/docs`
 
-> **Important:** Authentication and RBAC are **not** implemented yet. Endpoints enforce referential project/agent ownership only and are intended for local development use.
+> **Authentication & Authorization (Phase 5A):**
+> - User/workspace endpoints require `Authorization: Bearer <access_token>` (HS256 JWT issued by `/api/v1/auth/login` or `/api/v1/auth/refresh`) and enforce project-scoped RBAC (`owner > admin > member > viewer`). Non-members receive `404 Not Found`; insufficient role returns `403 Forbidden`.
+> - Browser sessions (`X-Client-Type: browser`) store the refresh token in an `HttpOnly` cookie (`trustlayer_refresh_token`, `Path=/api/v1/auth`, `SameSite=Lax`, `Secure=true` in production) and protect cookie-authenticated `/auth/refresh` and `/auth/logout` with a **signed, session-bound double-submit CSRF token** (`trustlayer_csrf_token` cookie + `X-CSRF-Token` header). Refresh tokens are never returned in browser JSON responses.
+> - Trace ingestion (`POST /api/v1/traces`) requires a **scoped agent API key** sent via `X-API-Key: <api_key>` (user JWTs are **not** accepted on ingestion).
+> - Public endpoints: `GET /api/v1/health`, `POST /api/v1/auth/register` (when `AUTH_REGISTRATION_ENABLED=true`), `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`.
 
 ## Common Conventions
 
@@ -90,9 +94,20 @@ Reports API process liveness only (does **not** probe PostgreSQL or Redis connec
 
 ---
 
+### Agent API Keys (`Authorization: Bearer <jwt>`)
+Keys are strictly scoped to one `(project_id, agent_id)` pair, stored as pepper-versioned HMAC-SHA-256 digests, and shown **once** at creation:
+
+- `POST /api/v1/projects/{project_id}/agents/{agent_id}/api-keys` (`admin` or `owner`, `201 Created`) — body: `{"name": "prod-ingest", "expires_at": "2027-01-01T00:00:00Z"}` (`expires_at` optional, timezone-aware future timestamp). Returns metadata + one-time `api_key` (`tl_<env>_<key_id>_<secret>`).
+- `GET /api/v1/projects/{project_id}/agents/{agent_id}/api-keys` (`viewer` or above, `200 OK`) — paginated metadata only (`key_prefix`, `expires_at`, `revoked_at`, `last_used_at`; never returns raw key or hash).
+- `DELETE /api/v1/projects/{project_id}/agents/{agent_id}/api-keys/{key_id}` (`admin` or `owner`, `204 No Content`) — idempotently revokes the key.
+
+---
+
 ## Traces
 
-### `POST /api/v1/traces` (`201 Created` | `404` | `409` | `422`)
+### `POST /api/v1/traces` (`201 Created` | `401` | `403` | `404` | `409` | `422`)
+Requires `X-API-Key: <agent-api-key>` matching the exact `project_id` and `agent_id` in the payload (missing/malformed/unknown/wrong-secret/revoked/expired/pepper-mismatched keys return `401`; inactive agents or scope mismatches return `403`).
+
 Atomically ingests one framework-neutral trace with spans, LLM calls, and tool calls in a single PostgreSQL transaction.
 
 - Limits: max `500` spans, `500` LLM calls, `500` tool calls, max span depth `64`.

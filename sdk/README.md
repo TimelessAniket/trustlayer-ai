@@ -44,6 +44,7 @@ pip install trustlayer
 | `agent_id` | `str` | *(required)* | Valid UUID string identifying the registered agent (must belong to `project_id`). |
 | `timeout` | `float` | `10.0` | Finite HTTP request timeout in seconds (`> 0`). |
 | `on_error` | `"raise" \| "log" \| "ignore"` | `"log"` | Behavior when trace submission fails during `submit()`, `asubmit()`, or context exit. |
+| `api_key` | `str \| None` | `None` | Optional scoped agent API key sent as the `X-API-Key` header (never placed in URLs, `repr()`, logs, or exception messages). Required by the backend for `POST /api/v1/traces`. |
 
 ### Error Policies (`on_error`)
 
@@ -227,7 +228,7 @@ Top-level exports from `trustlayer`:
 
 ## Limitations
 
-- Authentication / API key management is **not** implemented yet.
+- Scoped agent API-key auth is supported via `api_key=...` (`X-API-Key` header). Create keys via `POST /api/v1/projects/{project_id}/agents/{agent_id}/api-keys`. Store keys in environment variables (e.g. `TRUSTLAYER_API_KEY`) — never hardcode or commit them.
 - LangGraph support is provided separately via the optional `trustlayer-langgraph` package in `integrations/langgraph/` (not bundled in the core SDK).
 - Batch or streaming span ingestion is **not** supported; traces are buffered in memory and submitted once upon completion.
 - Both synchronous (`TrustLayer`) and asynchronous (`AsyncTrustLayer`) clients are implemented.

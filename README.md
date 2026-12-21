@@ -161,11 +161,11 @@ backend\.venv\Scripts\pytest.exe -c integrations/langgraph/pyproject.toml integr
 - Evaluation engine with 13 deterministic evaluators and optional consent-gated `llm_judge` (`OpenAICompatibleJudgeProvider` verified with mocked HTTP).
 - Security hardening: request size limit (`10 MiB`), explicit CORS hardening, security headers, SQL wildcard escaping, and SSRF/DNS validation for judge URLs.
 
-**Known Limitations (Not Yet Implemented):**
-- No authentication, authorization, RBAC, or ingestion API keys.
-- No rate limiting, automated data retention/TTL purge, or production deployment manifests.
-- No Celery tasks/workers or batch evaluation endpoints (`celery_app.py` is a configuration skeleton).
-- No frontend observability dashboard UI (`frontend/` is a Phase 1 starter).
-- No live third-party LLM provider calls verified yet (mocked `httpx.MockTransport` tests only); no DNS-rebinding IP pinning or judge pricing settings wiring yet.
-- No trace-level `tool_calls_captured` flag (empty `tool_calls` collections return `skipped`).
-- `trustlayer` and `trustlayer-langgraph` are local monorepo packages (not published to PyPI).
+- **Known Limitations (Not Yet Implemented):**
+  - No browser `HttpOnly` cookie session flow/CSRF, email invitations, or password-reset email delivery yet.
+  - No automated data retention/TTL purge, `/ready` DB/Redis probe, or production deployment manifests.
+  - No Celery tasks/workers or batch evaluation endpoints (`celery_app.py` is a configuration skeleton).
+  - No frontend observability dashboard UI (`frontend/` is a Phase 1 starter).
+  - No live third-party LLM provider calls verified yet (mocked `httpx.MockTransport` tests only); no DNS-rebinding IP pinning or judge pricing settings wiring yet.
+  - No trace-level `tool_calls_captured` flag (empty `tool_calls` collections return `skipped`).
+  - `trustlayer` and `trustlayer-langgraph` are local monorepo packages (not published to PyPI).
