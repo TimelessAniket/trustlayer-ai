@@ -179,6 +179,7 @@ def list_traces(
     *,
     limit: int,
     offset: int,
+    user_id: uuid.UUID | None = None,
     agent_id: uuid.UUID | None = None,
     project_id: uuid.UUID | None = None,
     status: str | None = None,
@@ -192,6 +193,10 @@ def list_traces(
         raise ValidationAppError("'start_from' must be less than or equal to 'start_to'.")
 
     conditions = []
+    if user_id is not None:
+        from app.services.authorization_service import accessible_project_ids_subquery
+
+        conditions.append(Agent.project_id.in_(accessible_project_ids_subquery(user_id)))
     if agent_id is not None:
         conditions.append(Trace.agent_id == agent_id)
     if project_id is not None:

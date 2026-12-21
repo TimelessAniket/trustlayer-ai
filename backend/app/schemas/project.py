@@ -3,6 +3,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.models.membership import ProjectRole
+
 
 class ProjectCreate(BaseModel):
     """Request payload for creating a project."""
@@ -66,5 +68,6 @@ class ProjectResponse(BaseModel):
     id: uuid.UUID
     name: str
     description: str | None
+    current_user_role: ProjectRole | None = None
     created_at: datetime
     updated_at: datetime

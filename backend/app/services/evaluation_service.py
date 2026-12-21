@@ -353,6 +353,7 @@ def list_evaluation_runs(
     *,
     limit: int,
     offset: int,
+    user_id: uuid.UUID | None = None,
     trace_id: uuid.UUID | None = None,
     project_id: uuid.UUID | None = None,
     agent_id: uuid.UUID | None = None,
@@ -369,9 +370,13 @@ def list_evaluation_runs(
         raise ValidationAppError("'created_from' must be less than or equal to 'created_to'.")
 
     conditions = []
-    needs_trace_join = agent_id is not None or project_id is not None
-    needs_agent_join = project_id is not None
+    needs_trace_join = user_id is not None or agent_id is not None or project_id is not None
+    needs_agent_join = user_id is not None or project_id is not None
 
+    if user_id is not None:
+        from app.services.authorization_service import accessible_project_ids_subquery
+
+        conditions.append(Agent.project_id.in_(accessible_project_ids_subquery(user_id)))
     if trace_id is not None:
         conditions.append(EvaluationRun.trace_id == trace_id)
     if agent_id is not None:
