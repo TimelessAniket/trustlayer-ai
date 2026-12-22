@@ -8,7 +8,7 @@ Interactive OpenAPI schema (when backend is running): `http://127.0.0.1:8000/doc
 > - User/workspace endpoints require `Authorization: Bearer <access_token>` (HS256 JWT issued by `/api/v1/auth/login` or `/api/v1/auth/refresh`) and enforce project-scoped RBAC (`owner > admin > member > viewer`). Non-members receive `404 Not Found`; insufficient role returns `403 Forbidden`.
 > - Browser sessions (`X-Client-Type: browser`) store the refresh token in an `HttpOnly` cookie (`trustlayer_refresh_token`, `Path=/api/v1/auth`, `SameSite=Lax`, `Secure=true` in production) and protect cookie-authenticated `/auth/refresh` and `/auth/logout` with a **signed, session-bound double-submit CSRF token** (`trustlayer_csrf_token` cookie + `X-CSRF-Token` header). Refresh tokens are never returned in browser JSON responses.
 > - Trace ingestion (`POST /api/v1/traces`) requires a **scoped agent API key** sent via `X-API-Key: <api_key>` (user JWTs are **not** accepted on ingestion).
-> - Public endpoints: `GET /api/v1/health`, `POST /api/v1/auth/register` (when `AUTH_REGISTRATION_ENABLED=true`), `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`.
+> - Public endpoints: `GET /api/v1/health`, `GET /api/v1/health/ready`, `POST /api/v1/auth/register` (when `AUTH_REGISTRATION_ENABLED=true`), `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`.
 
 ## Common Conventions
 
@@ -61,6 +61,12 @@ Reports API process liveness only (does **not** probe PostgreSQL or Redis connec
 }
 ```
 
+### `GET /api/v1/health/ready`
+Verifies PostgreSQL (`SELECT 1` with 2-second `statement_timeout`) and Redis (`PING` with 2-second socket timeouts) connectivity. Connections and Redis clients are closed reliably. Never exposes connection strings, hostnames, credentials, or raw exceptions.
+
+- `200 OK`: `{"status": "ready", "checks": {"database": "ok", "redis": "ok"}}`
+- `503 Service Unavailable`: `{"status": "not_ready", "checks": {"database": "ok"|"unavailable", "redis": "ok"|"unavailable"}}`
+
 ---
 
 ## Projects
@@ -70,8 +76,8 @@ Reports API process liveness only (does **not** probe PostgreSQL or Redis connec
 - `GET /api/v1/projects` (`200 OK`)
   - Paginated list ordered newest first.
 - `GET /api/v1/projects/{project_id}` (`200 OK` | `404`)
-- `PATCH /api/v1/projects/{project_id}` (`200 OK` | `404` | `422`)
-  - Partial update for `name` and/or `description`.
+- `PATCH /api/v1/projects/{project_id}` (`admin` or `owner`, `200 OK` | `403` | `404` | `422`)
+  - Partial update for `name` and/or `description`. Response includes the caller's authoritative `current_user_role`.
 - `DELETE /api/v1/projects/{project_id}` (`204 No Content` | `404`)
   - Cascades deletion to agents, traces, spans, LLM calls, tool calls, evaluation definitions, evaluation runs, and evaluation results.
 
@@ -230,3 +236,48 @@ Request body:
 - `GET /api/v1/evaluations` (`200 OK`) — paginated `EvaluationRunSummaryResponse`; filters: `trace_id`, `project_id`, `agent_id`, `definition_id`, `status` (`pending` | `running` | `completed` | `failed`), `metric_name`, `passed`, `created_from`, `created_to`, `sort_order` (`asc` | `desc`), `limit`, `offset`.
 - `GET /api/v1/evaluations/{evaluation_run_id}` (`200 OK` | `404`) — full `EvaluationRunDetailResponse` including `definition_snapshot` (`criteria`, `evaluator_versions`, `include_warnings`), `category_scores`, `overall_score`, and ordered `results`.
 - `GET /api/v1/evaluations/{evaluation_run_id}/results` (`200 OK` | `404`) — paginated `EvaluationResultResponse`; filters: `metric_name`, `passed`, `status` (`passed` | `failed` | `warning` | `skipped` | `error`), `category`, `limit`, `offset`.
+
+
+---
+
+## Evaluator Catalog (`Authorization: Bearer <jwt>`)
+
+### `GET /api/v1/evaluators` (`200 OK` | `401`)
+Returns authoritative metadata for all 13 deterministic evaluators plus the optional `llm_judge` (`total: 14`):
+- `evaluator_type`, `version`, `category`, `allows_any_category`, `supported_categories`
+- `is_deterministic`, `is_optional`, `available`
+- `description`, `required_evidence`, and `params_schema` (generated directly from Pydantic `*Params.model_json_schema()`)
+- `llm_judge.available` is `true` only when `LLM_JUDGE_ENABLED=true` and both `LLM_API_KEY` and `LLM_MODEL` are non-empty. Never exposes secrets, model names, or provider URLs.
+
+---
+
+## Evaluation Definition Agent Filtering
+
+`GET /api/v1/projects/{project_id}/evaluation-definitions?agent_id=<uuid>` validates that `agent_id` exists and belongs to `project_id`; missing or cross-project agents return `404 Not Found`.
+
+---
+
+## Analytics (`Authorization: Bearer <jwt>`, `viewer` or above)
+
+All analytics endpoints aggregate strictly in PostgreSQL (separate queries scoped to a shared `filtered_traces` subquery to avoid Cartesian join duplication), reject naive timestamps and reversed date ranges (`start_from > start_to`) with `422`, and return `404` for inaccessible projects or missing/foreign `agent_id`.
+
+### `GET /api/v1/projects/{project_id}/analytics/summary`
+Query parameters: `agent_id?: UUID`, `start_from?: datetime`, `start_to?: datetime`.
+
+Returns:
+- `traces`: `total`, `completed`, `failed`, `running`, `terminal_count`, `success_rate` (`completed / (completed + failed)`, `null` if zero)
+- `latency_ms`: `sample_count`, `avg`, `p50`, `p95` (PostgreSQL `percentile_cont`, `null` if no samples)
+- `tokens`: `llm_call_count`, `input_tokens`, `output_tokens`, `total_tokens`
+- `cost`: `total_estimated_cost` (`null` if zero priced calls; no implied currency), `priced_call_count`, `total_call_count`
+- `tool_calls`: `total`, `completed`, `failed`, `running`, `terminal_count`, `failure_rate` (`null` if zero)
+- `evaluations`: `run_count`, `scored_run_count`, `avg_overall_score` (`null` if zero scored runs)
+
+### `GET /api/v1/projects/{project_id}/analytics/trends`
+Query parameters: `bucket: "hour" | "day" = "day"`, `agent_id?: UUID`, `start_from?: datetime`, `start_to?: datetime`.
+
+Returns ordered, populated UTC time buckets (`items[]`) with `bucket_start`, `trace_count`, `completed_count`, `failed_count`, `running_count`, `avg_latency_ms`, `total_tokens`, `total_estimated_cost`, `priced_call_count`, `avg_overall_score`, and `scored_run_count`. Does not generate unbounded zero-filled ranges.
+
+### `GET /api/v1/projects/{project_id}/agents/metrics`
+Query parameters: `start_from?: datetime`, `start_to?: datetime`.
+
+Returns every agent in the project (including zero-trace agents) with `agent_id`, `agent_name`, `framework`, `is_active`, `trace_count`, `completed_count`, `failed_count`, `running_count`, `avg_latency_ms`, and `last_trace_at`.

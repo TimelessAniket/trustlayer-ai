@@ -1,6 +1,6 @@
 # TrustLayer AI — Security, Privacy & Deployment Readiness
 
-> **Production Warning:** TrustLayer AI is **not** ready for public or multi-tenant production deployment yet. Authentication, authorization/RBAC, rate limiting, and automated data retention are not yet implemented.
+> **Deployment Status:** Authentication, RBAC, CSRF, Redis login rate limiting, scoped agent API keys, readiness checks, and segmented production Docker Compose (`docker-compose.prod.yml`) are implemented and verified locally. Live public deployment, external TLS ingress validation, automated backups, and data-retention purge jobs remain outstanding before hosting multi-tenant production traffic.
 
 ## Implemented API Protections
 
@@ -61,7 +61,34 @@ Copy `.env.example` to `.env` for local development (never commit `.env` with re
 
 ## Required Before Hosted Deployment
 
-1. **Auth polish & browser sessions:** `HttpOnly` cookie refresh transport + CSRF protection for browser clients, email invitations, and password-reset delivery.
-2. **Global rate limiting:** Reverse-proxy/ingress rate limits on ingestion, evaluation, and public routes (in addition to Redis login throttling).
-3. **TLS termination & secret management:** HTTPS everywhere, rotated DB/Redis/JWT/pepper/LLM credentials, outbound egress proxy for judge requests.
-4. **Backups & retention:** Automated PostgreSQL backups and TTL purge policies.
+1. **Global rate limiting:** Reverse-proxy/ingress rate limits on ingestion, evaluation, and public routes (in addition to Redis login throttling).
+2. **TLS termination & secret management:** HTTPS everywhere, rotated DB/Redis/JWT/pepper/LLM credentials, outbound egress proxy for judge requests.
+3. **Email workflows:** Invitation emails and password-reset delivery (currently `POST /projects/{id}/members` adds existing registered users directly without sending email).
+4. **Backups & retention:** Automated PostgreSQL backups (`pg_dump` or managed snapshots) and TTL purge policies.
+
+## Production Deployment Architecture (`docker-compose.prod.yml`)
+
+> Not yet deployed or live-validated in a public hosting environment.
+
+### Network Segmentation
+- **`edge` network** (`bridge`, dedicated `${EDGE_NETWORK_SUBNET:-172.28.0.0/24}`): connects `frontend` (unprivileged Nginx `:8080`) and `backend` (`uvicorn` non-root `:8000`).
+- **`data` network** (`bridge`, `internal: true`): connects `backend`, one-shot `migrate`, `postgres:16-alpine` (`postgres_data` named volume), and password-protected `redis:7-alpine`.
+- `frontend` has **no** network path to PostgreSQL or Redis. Internal services publish **no** host ports.
+
+### Required & Key Environment Variables (Names Only)
+Supply via runtime secret injection (never commit `.env` or bake secrets into images):
+- **Required:** `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `REDIS_PASSWORD`, `DATABASE_URL`, `REDIS_URL`, `AUTH_JWT_SECRET_KEY` (≥32 bytes), `AUTH_API_KEY_PEPPER` (≥32 bytes), `CORS_ORIGINS`, `FORWARDED_ALLOW_IPS`.
+- **Optional:** `EDGE_NETWORK_SUBNET`, `FRONTEND_BIND_PORT`, `UVICORN_WORKERS`, `APP_NAME`, `APP_VERSION`, `API_V1_PREFIX`, `MAX_REQUEST_BODY_BYTES`, `AUTH_JWT_ISSUER`, `AUTH_JWT_AUDIENCE`, `AUTH_ACCESS_TOKEN_TTL_MINUTES`, `AUTH_REFRESH_TOKEN_TTL_DAYS`, `AUTH_API_KEY_PEPPER_VERSION`, `AUTH_REGISTRATION_ENABLED` (defaults `false` in prod), `AUTH_COOKIE_SAMESITE`, `LLM_JUDGE_ENABLED` (defaults `false`), `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_TIMEOUT_SECONDS`, `LLM_ALLOW_LOCALHOST_HTTP`.
+- Percent-encode reserved URI characters (`@`, `:`, `/`, `?`, `#`, `%`) in passwords embedded in `DATABASE_URL` or `REDIS_URL`.
+
+### External TLS Ingress & Proxy Trust
+- External ingress terminates public HTTPS and forwards HTTP to Nginx (`:8080`).
+- The external ingress **must overwrite/sanitize** incoming `X-Forwarded-Proto` and `X-Forwarded-For` headers from internet clients.
+- `frontend/nginx.conf` preserves `$http_x_forwarded_proto` (falling back to `$scheme`) via a `map` block.
+- Set `FORWARDED_ALLOW_IPS` to the exact trusted proxy IP or `EDGE_NETWORK_SUBNET` CIDR — never `*`.
+
+### One-Shot Migrations, Startup & Shutdown
+- `migrate` runs `alembic upgrade head` once after `postgres` is healthy; `backend` waits for `postgres` healthy, `redis` healthy, and `migrate` `service_completed_successfully`.
+- `backend` readiness healthcheck probes `GET /api/v1/health/ready`; `frontend` waits for `backend` healthy.
+- Start/stop: `docker compose -f docker-compose.prod.yml up -d` / `docker compose -f docker-compose.prod.yml down` (do **not** pass `-v` unless intentionally destroying `postgres_data`).
+- Backups/restore: use `pg_dump` / `pg_restore` against `postgres` on a regular schedule.

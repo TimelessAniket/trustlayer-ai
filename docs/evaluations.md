@@ -102,3 +102,8 @@ Example criterion (external judging disabled until server also enables it):
 ```
 
 Judge metadata records `verdict_is_probabilistic: true`, `judge_provider`, `judge_model`, `prompt_version`, `temperature`, `evidence_truncated`, `evidence_references`, `limitations`, `latency_ms`, and `judge_usage` (`input_tokens`, `output_tokens`, `total_tokens`, `estimated_cost`, `usage_reported` — all `null` when omitted by the provider). Raw prompts, raw evidence, and raw model output are never persisted.
+
+
+## Dynamic Catalog Discovery (`GET /api/v1/evaluators`)
+
+Frontend clients and tooling can query the authenticated `GET /api/v1/evaluators` endpoint to discover all 13 deterministic evaluators and the optional `llm_judge`, their canonical categories, `required_evidence` flags, real Pydantic JSON `params_schema`, and whether `llm_judge` is currently enabled/configured on the server.
