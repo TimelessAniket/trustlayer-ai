@@ -120,8 +120,8 @@ describe("Auth pages, protected routes, and role-aware dashboard", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: /sign in to your workspace/i })).toBeInTheDocument();
+      expect(window.location.pathname).toBe("/login");
     });
-    expect(window.location.pathname).toBe("/login");
     expect(window.location.search).toContain("next=%2Fworkspace%2Freports");
   });
 
@@ -159,7 +159,27 @@ describe("Auth pages, protected routes, and role-aware dashboard", () => {
           user: SAMPLE_USER,
         });
       }
-      if (url.includes("/api/v1/projects")) {
+      if (url.includes("/analytics/summary")) {
+        return jsonResponse({
+          project_id: VIEWER_PROJECT.id,
+          agent_id: null,
+          start_from: null,
+          start_to: null,
+          traces: { total: 0, completed: 0, failed: 0, running: 0, terminal_count: 0, success_rate: null },
+          latency_ms: { sample_count: 0, avg: null, p50: null, p95: null },
+          tokens: { llm_call_count: 0, input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+          cost: { total_estimated_cost: null, priced_call_count: 0, total_call_count: 0 },
+          tool_calls: { total: 0, completed: 0, failed: 0, running: 0, terminal_count: 0, failure_rate: null },
+          evaluations: { run_count: 0, scored_run_count: 0, avg_overall_score: null },
+        });
+      }
+      if (url.includes("/analytics/trends")) {
+        return jsonResponse({ project_id: VIEWER_PROJECT.id, agent_id: null, bucket: "day", start_from: null, start_to: null, items: [] });
+      }
+      if (url.includes("/agents/metrics")) {
+        return jsonResponse({ project_id: VIEWER_PROJECT.id, start_from: null, start_to: null, items: [] });
+      }
+      if (url.includes("/api/v1/projects?")) {
         return jsonResponse({ items: [], total: 0, limit: 50, offset: 0 });
       }
       return jsonResponse({ detail: "not found" }, 404);
@@ -232,7 +252,27 @@ describe("Auth pages, protected routes, and role-aware dashboard", () => {
       if (url.endsWith("/api/v1/auth/me")) {
         return jsonResponse(SAMPLE_USER);
       }
-      if (url.includes("/api/v1/projects")) {
+      if (url.includes("/analytics/summary")) {
+        return jsonResponse({
+          project_id: VIEWER_PROJECT.id,
+          agent_id: null,
+          start_from: null,
+          start_to: null,
+          traces: { total: 0, completed: 0, failed: 0, running: 0, terminal_count: 0, success_rate: null },
+          latency_ms: { sample_count: 0, avg: null, p50: null, p95: null },
+          tokens: { llm_call_count: 0, input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+          cost: { total_estimated_cost: null, priced_call_count: 0, total_call_count: 0 },
+          tool_calls: { total: 0, completed: 0, failed: 0, running: 0, terminal_count: 0, failure_rate: null },
+          evaluations: { run_count: 0, scored_run_count: 0, avg_overall_score: null },
+        });
+      }
+      if (url.includes("/analytics/trends")) {
+        return jsonResponse({ project_id: VIEWER_PROJECT.id, agent_id: null, bucket: "day", start_from: null, start_to: null, items: [] });
+      }
+      if (url.includes("/agents/metrics")) {
+        return jsonResponse({ project_id: VIEWER_PROJECT.id, start_from: null, start_to: null, items: [] });
+      }
+      if (url.includes("/api/v1/projects?")) {
         return jsonResponse({
           items: [VIEWER_PROJECT, OWNER_PROJECT],
           total: 2,
@@ -249,11 +289,11 @@ describe("Auth pages, protected routes, and role-aware dashboard", () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByLabelText(/active project/i)).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: /read only workspace/i })).toBeInTheDocument();
     });
 
     // Viewer project hides member/admin/owner sections.
-    expect(screen.getByText(/observability/i)).toBeInTheDocument();
+    expect(screen.getByText(/^observability$/i)).toBeInTheDocument();
     expect(screen.queryByText(/owner controls/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/admin controls/i)).not.toBeInTheDocument();
 
@@ -261,7 +301,9 @@ describe("Auth pages, protected routes, and role-aware dashboard", () => {
     fireEvent.change(screen.getByLabelText(/active project/i), {
       target: { value: OWNER_PROJECT.id },
     });
-    expect(screen.getByText(/owner controls/i)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText(/owner controls/i)).toBeInTheDocument();
+    });
     expect(screen.getByText(/admin controls/i)).toBeInTheDocument();
     expect(screen.getByText(/member actions/i)).toBeInTheDocument();
 
@@ -271,5 +313,35 @@ describe("Auth pages, protected routes, and role-aware dashboard", () => {
       expect(screen.getByRole("heading", { name: /sign in to your workspace/i })).toBeInTheDocument();
     });
     expect(getAccessToken()).toBeNull();
+  });
+
+  it("provides visible focus-visible styles, 44px touch targets, and working login/register navigation", async () => {
+    window.history.replaceState({}, "", "/login");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ detail: "unauth" }, 401));
+
+    render(<App />);
+
+    const toRegister = await screen.findByRole("button", { name: /create an account/i });
+    const showPassword = screen.getByRole("button", { name: /show password/i });
+    const submitLogin = screen.getByRole("button", { name: /^sign in$/i });
+
+    expect(toRegister.className).toContain("min-h-[44px]");
+    expect(toRegister.className).toContain("focus-visible:outline-sky-400");
+    expect(showPassword.className).toContain("focus-visible:outline-sky-400");
+    expect(submitLogin.className).toContain("focus-visible:outline-sky-400");
+
+    fireEvent.click(toRegister);
+    const toLogin = await screen.findByRole("button", { name: /^sign in$/i });
+    expect(screen.getByRole("heading", { name: /create your account/i })).toBeInTheDocument();
+    expect(toLogin.className).toContain("min-h-[44px]");
+    expect(toLogin.className).toContain("focus-visible:outline-sky-400");
+    expect(screen.getByRole("button", { name: /create account/i }).className).toContain(
+      "focus-visible:outline-sky-400",
+    );
+
+    fireEvent.click(toLogin);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: /sign in to your workspace/i })).toBeInTheDocument();
+    });
   });
 });

@@ -93,7 +93,7 @@ export function RegisterPage({ onSuccess, onNavigateLogin }: RegisterPageProps) 
             <button
               type="button"
               onClick={onSuccess}
-              className="w-full rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 focus:ring-2 focus:ring-sky-400 focus:outline-none"
+              className="w-full rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
             >
               Continue to sign in
             </button>
@@ -192,19 +192,19 @@ export function RegisterPage({ onSuccess, onNavigateLogin }: RegisterPageProps) 
             <button
               type="submit"
               disabled={submitting}
-              className="w-full rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 focus:ring-2 focus:ring-sky-400 focus:ring-offset-2 focus:ring-offset-slate-900 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              className="w-full rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {submitting ? "Creating account..." : "Create account"}
             </button>
           </form>
         )}
 
-        <p className="mt-6 text-center text-sm text-slate-400">
-          Already have an account?{" "}
+        <p className="mt-4 flex flex-wrap items-center justify-center gap-1 text-center text-sm text-slate-400">
+          <span>Already have an account?</span>
           <button
             type="button"
             onClick={onNavigateLogin}
-            className="font-medium text-sky-400 hover:text-sky-300 focus:underline focus:outline-none"
+            className="inline-flex min-h-[44px] items-center rounded-sm px-1.5 font-medium text-sky-400 hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
           >
             Sign in
           </button>

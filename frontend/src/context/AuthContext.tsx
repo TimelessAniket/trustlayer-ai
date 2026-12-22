@@ -21,7 +21,7 @@ export const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const restoredRef = useRef(false);
+  const restorePromiseRef = useRef<Promise<User | null> | null>(null);
 
   const clearSession = useCallback(() => {
     setAccessToken(null);
@@ -40,17 +40,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (restoredRef.current) return;
-    restoredRef.current = true;
     let active = true;
-    void (async () => {
-      try {
-        const restored = await authService.restoreSession();
+    if (!restorePromiseRef.current) {
+      restorePromiseRef.current = authService.restoreSession();
+    }
+    void restorePromiseRef.current
+      .then((restored) => {
         if (active) setUser(restored);
-      } finally {
+      })
+      .catch(() => {
+        if (active) setUser(null);
+      })
+      .finally(() => {
         if (active) setIsLoading(false);
-      }
-    })();
+      });
     return () => {
       active = false;
     };

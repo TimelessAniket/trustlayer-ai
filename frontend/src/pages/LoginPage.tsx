@@ -108,7 +108,7 @@ export function LoginPage({ onSuccess, onNavigateRegister }: LoginPageProps) {
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
-                className="absolute inset-y-0 right-0 flex items-center px-3 text-xs font-medium text-sky-400 hover:text-sky-300 focus:outline-none"
+                className="absolute inset-y-0 right-0 flex items-center rounded-r-lg px-3 text-xs font-medium text-sky-400 hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-sky-400"
               >
                 {showPassword ? "Hide" : "Show"}
               </button>
@@ -118,18 +118,18 @@ export function LoginPage({ onSuccess, onNavigateRegister }: LoginPageProps) {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 focus:ring-2 focus:ring-sky-400 focus:ring-offset-2 focus:ring-offset-slate-900 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {submitting ? "Signing in..." : "Sign in"}
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-slate-400">
-          Need an account?{" "}
+        <p className="mt-4 flex flex-wrap items-center justify-center gap-1 text-center text-sm text-slate-400">
+          <span>Need an account?</span>
           <button
             type="button"
             onClick={onNavigateRegister}
-            className="font-medium text-sky-400 hover:text-sky-300 focus:underline focus:outline-none"
+            className="inline-flex min-h-[44px] items-center rounded-sm px-1.5 font-medium text-sky-400 hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
           >
             Create an account
           </button>
