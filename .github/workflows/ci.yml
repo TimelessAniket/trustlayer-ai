@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (Ruff, Migrations & Pytest)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: trustlayer_ci
+          POSTGRES_PASSWORD: trustlayer_ci_password
+          POSTGRES_DB: trustlayer_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U trustlayer_ci -d trustlayer_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgresql+psycopg://trustlayer_ci:trustlayer_ci_password@localhost:5432/trustlayer_ci
+      REDIS_URL: redis://localhost:6379/0
+      AUTH_JWT_SECRET_KEY: ci-only-ephemeral-jwt-secret-key-not-for-production-use
+      AUTH_API_KEY_PEPPER: ci-only-ephemeral-api-key-pepper-not-for-production-use
+      LLM_JUDGE_ENABLED: "false"
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install backend dependencies
+        run: python -m pip install --upgrade pip && pip install ".[dev]"
+
+      - name: Run database migrations
+        run: alembic upgrade head
+
+      - name: Run Ruff lint checks
+        run: ruff check app tests
+
+      - name: Run backend tests
+        run: pytest tests -v
+
+  sdk-and-langgraph:
+    name: SDK & LangGraph Integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install SDK and LangGraph dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "./sdk[dev]"
+          pip install "./integrations/langgraph[dev]"
+
+      - name: Run SDK Ruff and tests
+        working-directory: sdk
+        run: |
+          ruff check src tests
+          pytest tests -v
+
+      - name: Run LangGraph Ruff and tests
+        working-directory: integrations/langgraph
+        run: |
+          ruff check src tests
+          pytest tests -v
+
+  frontend:
+    name: Frontend (Vitest, TypeScript & Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Vitest suite
+        run: npm test
+
+      - name: Run TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Build production bundle
+        run: npm run build

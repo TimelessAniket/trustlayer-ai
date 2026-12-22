@@ -1,0 +1,174 @@
+# TrustLayer AI — Production Docker Compose
+#
+# Topology (least-privilege network segmentation):
+#   External TLS-terminating ingress/load balancer -> frontend (Nginx HTTP :8080)
+#   edge network (dedicated subnet): frontend <-> backend
+#   data network (internal: true):   backend, migrate <-> postgres, redis
+#   - frontend has NO network access to postgres or redis.
+#   - postgres and redis have NO edge or outbound internet access.
+#
+# SECURITY NOTES:
+#   - The external ingress MUST overwrite/sanitize incoming X-Forwarded-Proto
+#     and X-Forwarded-For headers from internet clients.
+#   - FORWARDED_ALLOW_IPS must match the actual trusted proxy IP or dedicated
+#     edge subnet CIDR (EDGE_NETWORK_SUBNET). Never use "*" in public deployments.
+#   - Percent-encode reserved URI characters (@, :, /, ?, #, %) in passwords
+#     embedded in DATABASE_URL or REDIS_URL.
+#
+# Required environment variables (supply via runtime secret injection or env file;
+# never commit real values):
+#   POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB
+#   REDIS_PASSWORD
+#   DATABASE_URL, REDIS_URL
+#   AUTH_JWT_SECRET_KEY, AUTH_API_KEY_PEPPER
+#   CORS_ORIGINS, FORWARDED_ALLOW_IPS
+# Optional:
+#   APP_NAME, APP_VERSION, API_V1_PREFIX, MAX_REQUEST_BODY_BYTES,
+#   AUTH_JWT_ISSUER, AUTH_JWT_AUDIENCE, AUTH_ACCESS_TOKEN_TTL_MINUTES,
+#   AUTH_REFRESH_TOKEN_TTL_DAYS, AUTH_API_KEY_PEPPER_VERSION,
+#   AUTH_REGISTRATION_ENABLED, AUTH_LOGIN_RATE_LIMIT_MAX_ATTEMPTS,
+#   AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS, AUTH_COOKIE_SAMESITE,
+#   UVICORN_WORKERS, EDGE_NETWORK_SUBNET, FRONTEND_BIND_PORT,
+#   LLM_JUDGE_ENABLED, LLM_PROVIDER, LLM_BASE_URL, LLM_MODEL,
+#   LLM_API_KEY, LLM_TIMEOUT_SECONDS, LLM_ALLOW_LOCALHOST_HTTP
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["sh", "-c", "exec redis-server --requirepass \"$${REDIS_PASSWORD}\" --save \"\" --appendonly no"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+      AUTH_JWT_SECRET_KEY: ${AUTH_JWT_SECRET_KEY:?AUTH_JWT_SECRET_KEY is required}
+      AUTH_API_KEY_PEPPER: ${AUTH_API_KEY_PEPPER:?AUTH_API_KEY_PEPPER is required}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - data
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      APP_NAME: ${APP_NAME:-TrustLayer AI}
+      APP_VERSION: ${APP_VERSION:-0.1.0}
+      API_V1_PREFIX: ${API_V1_PREFIX:-/api/v1}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required}
+      MAX_REQUEST_BODY_BYTES: ${MAX_REQUEST_BODY_BYTES:-10485760}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+      AUTH_JWT_SECRET_KEY: ${AUTH_JWT_SECRET_KEY:?AUTH_JWT_SECRET_KEY is required}
+      AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-trustlayer-ai}
+      AUTH_JWT_AUDIENCE: ${AUTH_JWT_AUDIENCE:-trustlayer-ai-api}
+      AUTH_ACCESS_TOKEN_TTL_MINUTES: ${AUTH_ACCESS_TOKEN_TTL_MINUTES:-15}
+      AUTH_REFRESH_TOKEN_TTL_DAYS: ${AUTH_REFRESH_TOKEN_TTL_DAYS:-14}
+      AUTH_API_KEY_PEPPER: ${AUTH_API_KEY_PEPPER:?AUTH_API_KEY_PEPPER is required}
+      AUTH_API_KEY_PEPPER_VERSION: ${AUTH_API_KEY_PEPPER_VERSION:-1}
+      AUTH_REGISTRATION_ENABLED: ${AUTH_REGISTRATION_ENABLED:-false}
+      AUTH_LOGIN_RATE_LIMIT_MAX_ATTEMPTS: ${AUTH_LOGIN_RATE_LIMIT_MAX_ATTEMPTS:-5}
+      AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS: ${AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS:-900}
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
+      # Set to the exact trusted proxy IP or EDGE_NETWORK_SUBNET CIDR (never "*").
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:?FORWARDED_ALLOW_IPS is required (do not use * in public deployments)}
+      LLM_JUDGE_ENABLED: ${LLM_JUDGE_ENABLED:-false}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai_compatible}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-15.0}
+      LLM_ALLOW_LOCALHOST_HTTP: ${LLM_ALLOW_LOCALHOST_HTTP:-false}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - edge
+      - data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=5)",
+        ]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_BIND_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - edge
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  postgres_data:
+
+networks:
+  edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${EDGE_NETWORK_SUBNET:-172.28.0.0/24}
+  data:
+    driver: bridge
+    internal: true
