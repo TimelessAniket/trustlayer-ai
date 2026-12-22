@@ -210,6 +210,11 @@ def list_evaluation_definitions(
 
     conditions = [EvaluationDefinition.project_id == project_id]
     if agent_id is not None:
+        agent_exists = db.scalar(
+            select(Agent.id).where(Agent.id == agent_id, Agent.project_id == project_id)
+        )
+        if agent_exists is None:
+            raise NotFoundError(f"Agent '{agent_id}' not found.")
         conditions.append(EvaluationDefinition.agent_id == agent_id)
     if is_active is not None:
         conditions.append(EvaluationDefinition.is_active == is_active)

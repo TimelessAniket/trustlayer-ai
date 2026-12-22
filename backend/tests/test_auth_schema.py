@@ -12,7 +12,6 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import pytest
-from scripts.bootstrap_owner import assign_project_owners
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -27,6 +26,7 @@ from app.models import (
     RefreshToken,
     User,
 )
+from scripts.bootstrap_owner import assign_project_owners
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 PREV_REVISION = "4f92a7c1d8b3"

@@ -115,14 +115,16 @@ def update_project(
     db: Annotated[Session, Depends(get_db)],
 ) -> ProjectResponse:
     """Partially update an existing project (admin or owner)."""
-    authorization_service.get_project_access(
+    access = authorization_service.get_project_access(
         db,
         current_user,
         project_id,
         min_role=ProjectRole.ADMIN,
     )
     project = project_service.update_project(db, project_id, payload)
-    return ProjectResponse.model_validate(project)
+    return ProjectResponse.model_validate(project).model_copy(
+        update={"current_user_role": access.role}
+    )
 
 
 @router.delete(
