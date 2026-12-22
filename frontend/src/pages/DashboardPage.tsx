@@ -1,39 +1,64 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 
+import { AppShell } from "../components/layout/AppShell";
+import { Button } from "../components/ui/Button";
+import { EmptyState } from "../components/ui/EmptyState";
+import { ErrorBanner } from "../components/ui/ErrorBanner";
+import { ErrorBoundary } from "../components/ui/ErrorBoundary";
+import { Input } from "../components/ui/Input";
+import { LoadingSpinner } from "../components/ui/LoadingSpinner";
+import { Modal } from "../components/ui/Modal";
 import { useAuth } from "../hooks/useAuth";
+import { parseRoute, projectSectionPath } from "../lib/router";
+import type { ProjectSection } from "../lib/router";
 import { ApiError } from "../services/api";
 import { projectService } from "../services/projectService";
-import { hasMinRole } from "../types/auth";
-import type { Project, ProjectRole } from "../types/auth";
+import type { Project } from "../types/project";
+import { AgentsPage } from "./AgentsPage";
+import { EvaluationsPage } from "./EvaluationsPage";
+import { OverviewPage } from "./OverviewPage";
+import { ProjectSettingsPage } from "./ProjectSettingsPage";
+import type { SettingsTabId } from "./ProjectSettingsPage";
+import { TraceDetailPage } from "./TraceDetailPage";
+import { TraceExplorerPage } from "./TraceExplorerPage";
 
-function roleBadgeClass(role: ProjectRole | null): string {
-  switch (role) {
-    case "owner":
-      return "border-sky-500/40 bg-sky-950/60 text-sky-300";
-    case "admin":
-      return "border-indigo-500/40 bg-indigo-950/60 text-indigo-300";
-    case "member":
-      return "border-emerald-500/40 bg-emerald-950/60 text-emerald-300";
-    case "viewer":
-      return "border-slate-600 bg-slate-800/80 text-slate-300";
-    default:
-      return "border-slate-700 bg-slate-900 text-slate-400";
-  }
+export interface DashboardPageProps {
+  pathname?: string;
+  onNavigate?: (to: string, options?: { replace?: boolean }) => void;
+  onLoggedOut: () => void;
 }
 
-export function DashboardPage({ onLoggedOut }: { onLoggedOut: () => void }) {
+export function DashboardPage({ pathname = "/", onNavigate, onLoggedOut }: DashboardPageProps) {
   const { user, logout, logoutAll } = useAuth();
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [loadingProjects, setLoadingProjects] = useState<boolean>(true);
   const [projectsError, setProjectsError] = useState<string | null>(null);
-  const [showCreateForm, setShowCreateForm] = useState<boolean>(false);
+  const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
   const [newProjectName, setNewProjectName] = useState<string>("");
   const [newProjectDesc, setNewProjectDesc] = useState<string>("");
   const [creating, setCreating] = useState<boolean>(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState<boolean>(false);
+
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>("general");
+  const [settingsAgentId, setSettingsAgentId] = useState<string | undefined>(undefined);
+
+  const navigate = useCallback(
+    (to: string, options?: { replace?: boolean }) => {
+      onNavigate?.(to, options);
+    },
+    [onNavigate],
+  );
+
+  const route = useMemo(() => parseRoute(pathname), [pathname]);
+  const activeSection: ProjectSection | null = useMemo(() => {
+    if (route.kind === "project") return route.section;
+    if (route.kind === "trace-detail") return "traces";
+    if (route.kind === "root") return "overview";
+    return null;
+  }, [route]);
 
   const loadProjects = useCallback(async () => {
     setLoadingProjects(true);
@@ -41,27 +66,94 @@ export function DashboardPage({ onLoggedOut }: { onLoggedOut: () => void }) {
     try {
       const response = await projectService.listProjects(50, 0);
       setProjects(response.items);
+      const routeProjectId =
+        route.kind === "project" || route.kind === "trace-detail" ? route.projectId : null;
+      const matchedFromRoute =
+        routeProjectId && response.items.some((p) => p.id === routeProjectId)
+          ? routeProjectId
+          : null;
       setSelectedProjectId((prev) => {
+        if (matchedFromRoute) return matchedFromRoute;
         if (prev && response.items.some((p) => p.id === prev)) return prev;
         return response.items[0]?.id ?? "";
       });
     } catch (err) {
-      if (err instanceof ApiError) {
-        setProjectsError(err.message);
-      } else {
-        setProjectsError("Unable to load projects right now.");
-      }
+      setProjectsError(
+        err instanceof ApiError ? err.message : "Unable to load projects right now.",
+      );
     } finally {
       setLoadingProjects(false);
     }
-  }, []);
+  }, [route]);
 
   useEffect(() => {
     void loadProjects();
-  }, [loadProjects]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (loadingProjects || projects.length === 0) return;
+
+    if (route.kind === "project" || route.kind === "trace-detail") {
+      if (projects.some((p) => p.id === route.projectId)) {
+        setSelectedProjectId(route.projectId);
+      }
+      return;
+    }
+
+    if (route.kind === "root" && selectedProjectId) {
+      navigate(projectSectionPath(selectedProjectId, "overview"), { replace: true });
+    }
+  }, [loadingProjects, projects, route, selectedProjectId, navigate]);
 
   const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null;
   const role = selectedProject?.current_user_role ?? null;
+  const routeProjectMissing =
+    !loadingProjects &&
+    (route.kind === "project" || route.kind === "trace-detail") &&
+    !projects.some((p) => p.id === route.projectId);
+
+  function handleSelectProject(projectId: string) {
+    setSelectedProjectId(projectId);
+    setSettingsTab("general");
+    setSettingsAgentId(undefined);
+    const nextSection: ProjectSection = activeSection ?? "overview";
+    navigate(projectSectionPath(projectId, nextSection));
+  }
+
+  function handleNavigate(to: string) {
+    if (!to.endsWith("/settings")) {
+      setSettingsTab("general");
+      setSettingsAgentId(undefined);
+    }
+    navigate(to);
+  }
+
+  function handleManageApiKeys(agentId: string) {
+    if (!selectedProject) return;
+    setSettingsTab("api-keys");
+    setSettingsAgentId(agentId);
+    navigate(projectSectionPath(selectedProject.id, "settings"));
+  }
+
+  function handleProjectUpdated(updated: Project) {
+    setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+  }
+
+  function handleProjectDeleted(deletedProjectId: string) {
+    setProjects((prev) => {
+      const remaining = prev.filter((p) => p.id !== deletedProjectId);
+      const next = remaining[0];
+      if (next) {
+        setSelectedProjectId(next.id);
+        navigate(projectSectionPath(next.id, "overview"), { replace: true });
+      } else {
+        setSelectedProjectId("");
+        navigate("/", { replace: true });
+      }
+      return remaining;
+    });
+  }
 
   async function handleCreateProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -81,7 +173,8 @@ export function DashboardPage({ onLoggedOut }: { onLoggedOut: () => void }) {
       setSelectedProjectId(created.id);
       setNewProjectName("");
       setNewProjectDesc("");
-      setShowCreateForm(false);
+      setShowCreateModal(false);
+      navigate(projectSectionPath(created.id, "overview"));
     } catch (err) {
       setCreateError(err instanceof ApiError ? err.message : "Unable to create project.");
     } finally {
@@ -109,233 +202,207 @@ export function DashboardPage({ onLoggedOut }: { onLoggedOut: () => void }) {
     }
   }
 
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800 bg-slate-900/70">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div>
-            <p className="text-xs font-semibold tracking-widest text-sky-400 uppercase">
-              TrustLayer AI
-            </p>
-            <h1 className="text-lg font-semibold text-white">Governance Workspace</h1>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="text-right">
-              <p className="text-sm font-medium text-white">
-                {user?.full_name || user?.email}
-              </p>
-              {user?.full_name && <p className="text-xs text-slate-400">{user.email}</p>}
-            </div>
-            <button
-              type="button"
-              disabled={signingOut}
-              onClick={() => void handleLogout()}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 hover:text-white disabled:opacity-60"
-            >
-              Sign out
-            </button>
-            <button
-              type="button"
-              disabled={signingOut}
-              onClick={() => void handleLogoutAll()}
-              className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-950/60 disabled:opacity-60"
-            >
-              Sign out all
-            </button>
-          </div>
+  function renderContent() {
+    if (loadingProjects) {
+      return (
+        <div className="flex min-h-[40vh] items-center justify-center">
+          <LoadingSpinner size="lg" label="Loading your projects..." />
         </div>
-      </header>
+      );
+    }
 
-      <main className="mx-auto max-w-5xl space-y-6 px-6 py-10">
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="text-base font-semibold text-white">Projects</h2>
-              <p className="mt-1 text-sm text-slate-400">
-                Only projects where your account holds membership are shown.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowCreateForm((prev) => !prev)}
-              className="rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"
-            >
-              {showCreateForm ? "Cancel" : "New project"}
-            </button>
-          </div>
+    if (projectsError) {
+      return (
+        <ErrorBanner
+          title="Unable to load projects"
+          message={projectsError}
+          onRetry={() => void loadProjects()}
+        />
+      );
+    }
 
-          {showCreateForm && (
-            <form
-              onSubmit={handleCreateProject}
-              className="mt-4 space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4"
-            >
-              {createError && (
-                <p role="alert" className="text-sm text-rose-300">
-                  {createError}
-                </p>
-              )}
-              <div>
-                <label
-                  htmlFor="new-project-name"
-                  className="block text-xs font-medium text-slate-300"
-                >
-                  Project name
-                </label>
-                <input
-                  id="new-project-name"
-                  type="text"
-                  required
-                  maxLength={255}
-                  disabled={creating}
-                  value={newProjectName}
-                  onChange={(e) => setNewProjectName(e.target.value)}
-                  className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
-                  placeholder="Customer Support Agents"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="new-project-desc"
-                  className="block text-xs font-medium text-slate-300"
-                >
-                  Description <span className="text-slate-500">(optional)</span>
-                </label>
-                <input
-                  id="new-project-desc"
-                  type="text"
-                  disabled={creating}
-                  value={newProjectDesc}
-                  onChange={(e) => setNewProjectDesc(e.target.value)}
-                  className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
-                  placeholder="Evaluation and observability workspace"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={creating}
-                className="rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-60"
+    if (projects.length === 0) {
+      return (
+        <EmptyState
+          title="No accessible projects yet"
+          description="Create a new project to start observing agents, traces, and evaluations, or ask a project admin to add your account."
+          action={
+            <Button variant="primary" size="md" onClick={() => setShowCreateModal(true)}>
+              New project
+            </Button>
+          }
+        />
+      );
+    }
+
+    if (routeProjectMissing) {
+      return (
+        <EmptyState
+          title="Project not found"
+          description="The requested project does not exist or your account does not have access to it."
+          action={
+            selectedProject && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => navigate(projectSectionPath(selectedProject.id, "overview"))}
               >
-                {creating ? "Creating..." : "Create project"}
-              </button>
-            </form>
-          )}
+                Go to active project
+              </Button>
+            )
+          }
+        />
+      );
+    }
 
-          {loadingProjects ? (
-            <p className="mt-6 text-sm text-slate-400">Loading your projects...</p>
-          ) : projectsError ? (
-            <div
-              role="alert"
-              className="mt-6 rounded-lg border border-rose-500/40 bg-rose-950/50 px-4 py-3 text-sm text-rose-200"
+    if (route.kind === "not-found") {
+      return (
+        <EmptyState
+          title="Page not found"
+          description={`No route matches "${route.pathname}".`}
+          action={
+            selectedProject && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => navigate(projectSectionPath(selectedProject.id, "overview"))}
+              >
+                Return to overview
+              </Button>
+            )
+          }
+        />
+      );
+    }
+
+    if (route.kind === "trace-detail" && selectedProject) {
+      return (
+        <TraceDetailPage
+          projectId={selectedProject.id}
+          traceId={route.traceId}
+          role={role}
+          onNavigate={handleNavigate}
+        />
+      );
+    }
+
+    if (route.kind === "project" && selectedProject) {
+      if (route.section === "traces") {
+        return (
+          <TraceExplorerPage
+            projectId={selectedProject.id}
+            onNavigate={handleNavigate}
+          />
+        );
+      }
+
+      if (route.section === "agents") {
+        return (
+          <AgentsPage
+            projectId={selectedProject.id}
+            role={role}
+            onManageApiKeys={handleManageApiKeys}
+          />
+        );
+      }
+
+      if (route.section === "settings") {
+        return (
+          <ProjectSettingsPage
+            project={selectedProject}
+            role={role}
+            initialTab={settingsTab}
+            initialAgentId={settingsAgentId}
+            onProjectUpdated={handleProjectUpdated}
+            onProjectDeleted={handleProjectDeleted}
+          />
+        );
+      }
+
+      if (route.section === "evaluations") {
+        return <EvaluationsPage projectId={selectedProject.id} role={role} />;
+      }
+    }
+
+    if (selectedProject) {
+      return (
+        <OverviewPage
+          project={selectedProject}
+          role={role}
+          onNavigate={handleNavigate}
+          onCreateProject={() => setShowCreateModal(true)}
+        />
+      );
+    }
+
+    return null;
+  }
+
+  return (
+    <>
+      <AppShell
+        user={user}
+        projects={projects}
+        selectedProjectId={selectedProjectId}
+        activeSection={activeSection}
+        onSelectProject={handleSelectProject}
+        onNavigate={handleNavigate}
+        onLogout={() => void handleLogout()}
+        onLogoutAll={() => void handleLogoutAll()}
+        loadingProjects={loadingProjects}
+        signingOut={signingOut}
+      >
+        <ErrorBoundary resetKey={pathname}>{renderContent()}</ErrorBoundary>
+      </AppShell>
+
+      <Modal
+        open={showCreateModal}
+        onClose={() => {
+          if (!creating) {
+            setShowCreateModal(false);
+            setCreateError(null);
+          }
+        }}
+        title="Create project"
+        description="Projects isolate agents, traces, evaluations, memberships, and API keys."
+      >
+        <form id="create-project-form" onSubmit={handleCreateProject} className="space-y-4">
+          {createError && <ErrorBanner title="Creation failed" message={createError} />}
+          <Input
+            id="new-project-name"
+            label="Project name"
+            type="text"
+            required
+            maxLength={255}
+            disabled={creating}
+            value={newProjectName}
+            onChange={(e) => setNewProjectName(e.target.value)}
+            placeholder="Customer Support Agents"
+          />
+          <Input
+            id="new-project-desc"
+            label="Description (optional)"
+            type="text"
+            disabled={creating}
+            value={newProjectDesc}
+            onChange={(e) => setNewProjectDesc(e.target.value)}
+            placeholder="Evaluation and observability workspace"
+          />
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={creating}
+              onClick={() => setShowCreateModal(false)}
             >
-              {projectsError}
-            </div>
-          ) : projects.length === 0 ? (
-            <div className="mt-6 rounded-xl border border-dashed border-slate-700 bg-slate-950/40 px-6 py-8 text-center">
-              <p className="text-sm font-medium text-slate-200">No accessible projects yet</p>
-              <p className="mt-1 text-xs text-slate-400">
-                Create a new project above or ask a project admin to add your account.
-              </p>
-            </div>
-          ) : (
-            <div className="mt-5 space-y-4">
-              <div>
-                <label
-                  htmlFor="project-selector"
-                  className="block text-xs font-medium text-slate-400"
-                >
-                  Active project
-                </label>
-                <select
-                  id="project-selector"
-                  value={selectedProjectId}
-                  onChange={(e) => setSelectedProjectId(e.target.value)}
-                  className="mt-1.5 block w-full max-w-md rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
-                >
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                      {p.current_user_role ? ` (${p.current_user_role})` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {selectedProject && (
-                <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-base font-semibold text-white">
-                        {selectedProject.name}
-                      </h3>
-                      {selectedProject.description && (
-                        <p className="mt-1 text-sm text-slate-400">
-                          {selectedProject.description}
-                        </p>
-                      )}
-                    </div>
-                    <span
-                      className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase ${roleBadgeClass(role)}`}
-                    >
-                      {role ?? "unknown"}
-                    </span>
-                  </div>
-
-                  <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-4">
-                      <p className="text-xs font-semibold text-slate-300 uppercase">
-                        Observability
-                      </p>
-                      <p className="mt-1 text-xs text-slate-400">
-                        Read-only access to agents, traces, spans, and evaluation results.
-                      </p>
-                    </div>
-
-                    {hasMinRole(role, "member") && (
-                      <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-4">
-                        <p className="text-xs font-semibold text-emerald-300 uppercase">
-                          Member Actions
-                        </p>
-                        <p className="mt-1 text-xs text-slate-300">
-                          Register/update agents and execute evaluations against traces.
-                        </p>
-                      </div>
-                    )}
-
-                    {hasMinRole(role, "admin") && (
-                      <div className="rounded-lg border border-indigo-500/30 bg-indigo-950/20 p-4">
-                        <p className="text-xs font-semibold text-indigo-300 uppercase">
-                          Admin Controls
-                        </p>
-                        <p className="mt-1 text-xs text-slate-300">
-                          Manage evaluation definitions, agent status, members, and agent API keys.
-                        </p>
-                      </div>
-                    )}
-
-                    {hasMinRole(role, "owner") && (
-                      <div className="rounded-lg border border-sky-500/30 bg-sky-950/20 p-4">
-                        <p className="text-xs font-semibold text-sky-300 uppercase">
-                          Owner Controls
-                        </p>
-                        <p className="mt-1 text-xs text-slate-300">
-                          Manage role changes, member removal, agent deletion, and project
-                          deletion.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  <p className="mt-4 text-xs text-slate-500">
-                    Role-based visibility is for UX convenience only. All permissions are
-                    enforced authoritatively by the TrustLayer backend API.
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      </main>
-    </div>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" size="sm" loading={creating}>
+              {creating ? "Creating..." : "Create project"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </>
   );
 }
