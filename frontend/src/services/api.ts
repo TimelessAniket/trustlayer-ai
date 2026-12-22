@@ -25,6 +25,11 @@ export class ApiError extends Error {
   }
 }
 
+export function isAbortError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  return (error as { name?: string }).name === "AbortError";
+}
+
 export function setAccessToken(token: string | null): void {
   inMemoryAccessToken = token;
 }

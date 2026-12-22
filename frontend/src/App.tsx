@@ -62,7 +62,13 @@ function AppRoutes() {
     );
   }
 
-  return <DashboardPage onLoggedOut={() => navigate("/login", { replace: true })} />;
+  return (
+    <DashboardPage
+      pathname={pathname}
+      onNavigate={navigate}
+      onLoggedOut={() => navigate("/login", { replace: true })}
+    />
+  );
 }
 
 function App() {
